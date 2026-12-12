@@ -1,26 +1,53 @@
 import * as React from 'react'
-import type { DirectClient, IdentityInfo } from './types'
+import { defaultIdentity, type IdentityEditor } from './identities'
+import { useToast } from './toast'
+import type { CollectionItem, DirectClient, IdentityInfo } from './types'
+import { errorMessage } from './utils'
 
-/**
- * 登录信息注册表：全应用唯一的读取入口。
- * 连接成功后加载；条目保存、身份创建、详情保存、删除等身份变更后由调用方刷新。
- */
-export function useIdentityRegistry(client: DirectClient | null) {
-  const [identities, setIdentities] = React.useState<IdentityInfo[]>([])
+/** 内置空间从图标派生；自定义空间由桌面端持久化，不依赖图标存活。 */
+export function useIdentityRegistry(client: DirectClient | null, items: CollectionItem[], setBusy: (busy: boolean) => void) {
+  const { showToast } = useToast()
+  const [custom, setCustom] = React.useState<IdentityInfo[]>([])
+  const [editor, setEditor] = React.useState<IdentityEditor | null>(null)
+  const identities = React.useMemo(() => [defaultIdentity(items), ...custom], [custom, items])
+  const revision = React.useRef(0)
 
   const refresh = React.useCallback(async () => {
+    const request = ++revision.current
     if (!client) {
-      setIdentities([])
+      setCustom([])
       return
     }
     try {
-      setIdentities(await client.request<IdentityInfo[]>('collections.identity.list'))
-    } catch {
-      setIdentities([])
+      const result = await client.request<IdentityInfo[]>('collections.identity.list')
+      if (request === revision.current) setCustom(result)
+    } catch (e) {
+      if (request === revision.current) showToast(errorMessage(e, '读取登录空间失败'), 'error')
     }
-  }, [client])
+  }, [client, showToast])
 
   React.useEffect(() => { void refresh() }, [refresh])
 
-  return { identities, refresh }
+  async function save(name: string, description: string) {
+    if (!client || !editor) return
+    setBusy(true)
+    try {
+      if (editor.kind === 'create') {
+        const spaceId = await client.request<string>('collections.identity.create', {
+          scope: editor.scope, url: editor.url, name, description,
+        })
+        editor.onCreated?.(spaceId)
+      } else {
+        await client.request('collections.identity.save', { spaceId: editor.identity.spaceId, name, description })
+      }
+      setEditor(null)
+      await refresh()
+    } catch (e) {
+      showToast(errorMessage(e, '保存登录空间失败'), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return { identities, editor, setEditor, save, refresh }
 }

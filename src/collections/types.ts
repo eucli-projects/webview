@@ -95,7 +95,7 @@ export type CollectionItem = {
   layout?: CollectionGridLayout
   containerLayout?: CollectionGridLayout
   icon?: DesktopIcon
-  // 浏览器空间标识：缺省 = 默认共享登录空间；存在 = 独立登录空间（网址多账号身份）。
+  // 浏览器空间标识：缺省 = 内置默认空间；非空 = 自定义全局空间或站点空间。
   browserSpaceId?: string
 }
 
@@ -150,11 +150,14 @@ export type ContainerFormState = { id: string; name: string }
 
 export type ConfirmState = { kind: 'item' | 'group' | 'container' | 'identity'; id: string; label: string } | null
 
-/** 使用某条独立空间登录信息的图标。 */
+export type IdentityScope = 'global' | 'site'
+
+/** 引用登录空间的图标。 */
 export type IdentityUsage = { id: string; name: string }
 
-/** 一条独立空间登录信息（名称/描述独立于图标，使用关系由引用派生）。 */
+/** 名称与描述独立于图标。内置默认空间沿用空标识。 */
 export type IdentityInfo = {
+  scope: IdentityScope
   spaceId: string
   name: string
   url: string

@@ -1,5 +1,3 @@
-import * as React from 'react'
-import EditRoundedIcon from '@mui/icons-material/EditRounded'
 import {
   Box,
   Button,
@@ -7,20 +5,17 @@ import {
   DialogContent,
   FormControl,
   FormHelperText,
-  IconButton,
   InputLabel,
   MenuItem,
   Select,
   Stack,
   TextField,
-  ToggleButton,
-  ToggleButtonGroup,
-  Tooltip,
   Typography,
 } from '@mui/material'
 import { URL_CATEGORY } from './categoryRegistry'
 import { IconAppearancePanel } from './DesktopDialogs'
-import { identityDisplayName } from './identities'
+import { identitySelection, type IdentityEditor } from './identities'
+import { LoginSpaceSelect } from './LoginSpaceSelect'
 import type { CollectionItem, CollectionItemFormState, DesktopIcon, IconAppearanceCandidate, IdentityInfo, WebIconDiscoveryProgress, WorkspaceView } from './types'
 
 export function ItemDialog(props: {
@@ -29,16 +24,14 @@ export function ItemDialog(props: {
   doc: WorkspaceView
   editing: CollectionItem | null
   form: CollectionItemFormState
-  identityOptions: IdentityInfo[]
+  identities: IdentityInfo[]
   identityValue: string
-  independentSpace: boolean
   webIconDiscovery: WebIconDiscoveryProgress
   onChangeIconDraft(icon: DesktopIcon | null): void
   onChangeIdentity(spaceId: string): void
-  onChangeIndependentSpace(value: boolean): void
   onChange(form: CollectionItemFormState): void
   onClose(): void
-  onEditIdentity(spaceId: string): void
+  onIdentityEditor(editor: IdentityEditor): void
   onFetchWebIcons(): void
   onPasteIconImage(): void
   onPickIconImage(): void
@@ -49,8 +42,7 @@ export function ItemDialog(props: {
   const category = URL_CATEGORY
   const open = Boolean(props.editing)
   const targetContainer = props.editing?.containerId ? props.doc.containers.find(container => container.id === props.editing?.containerId) : null
-  const selectedIdentity = props.identityOptions.find(identity => identity.spaceId === props.identityValue)
-  const canEditIdentity = Boolean(props.identityValue) && Boolean(selectedIdentity)
+  const selection = identitySelection(props.identities, props.form.target, props.identityValue, props.editing)
 
   return (
     <Dialog open={open} onClose={props.onClose} fullWidth maxWidth="sm">
@@ -99,56 +91,14 @@ export function ItemDialog(props: {
               fullWidth
             />
           </Stack>
-          <Box>
-            <ToggleButtonGroup
-              exclusive
-              size="small"
-              value={props.independentSpace ? 'independent' : 'shared'}
-              onChange={(_, value: 'shared' | 'independent' | null) => { if (value) props.onChangeIndependentSpace(value === 'independent') }}
-              aria-label="登录空间"
-            >
-              <ToggleButton value="shared">共享空间</ToggleButton>
-              <ToggleButton value="independent">独立空间</ToggleButton>
-            </ToggleButtonGroup>
-            <FormHelperText>
-              共享空间：与其它收藏共用登录状态；独立空间：拥有独立登录状态，可与其它账号同时登录。
-            </FormHelperText>
-          </Box>
-          {props.independentSpace ? (
-            <Stack direction="row" spacing={1} alignItems="flex-start">
-              <FormControl variant="filled" fullWidth size="small">
-                <InputLabel id="item-dialog-identity-label">登录信息</InputLabel>
-                <Select
-                  variant="filled"
-                  labelId="item-dialog-identity-label"
-                  label="登录信息"
-                  value={props.identityValue}
-                  onChange={event => props.onChangeIdentity(event.target.value)}
-                >
-                  <MenuItem value="">新建一份全新的登录数据</MenuItem>
-                  {props.identityOptions.map(identity => (
-                    <MenuItem key={identity.spaceId} value={identity.spaceId}>
-                      {identity.usedBy.length ? identityDisplayName(identity) : `${identityDisplayName(identity)}（未使用）`}
-                    </MenuItem>
-                  ))}
-                  {props.identityValue && !selectedIdentity ? <MenuItem value={props.identityValue}>当前独立空间</MenuItem> : null}
-                </Select>
-                <FormHelperText>选择该网址已有的登录信息，或新建一份全新的独立登录数据。</FormHelperText>
-              </FormControl>
-              <Tooltip title="编辑登录信息名称与描述">
-                <span>
-                  <IconButton
-                    aria-label="编辑登录信息"
-                    disabled={!canEditIdentity}
-                    onClick={() => props.onEditIdentity(props.identityValue)}
-                    sx={{ mt: 0.25 }}
-                  >
-                    <EditRoundedIcon fontSize="small" />
-                  </IconButton>
-                </span>
-              </Tooltip>
-            </Stack>
-          ) : null}
+          <LoginSpaceSelect
+            busy={props.busy}
+            url={props.form.target}
+            value={props.identityValue}
+            selection={selection}
+            onChange={props.onChangeIdentity}
+            onEditor={props.onIdentityEditor}
+          />
           <IconAppearancePanel
             assetUrl={props.assetUrl}
             busy={props.busy}
@@ -165,7 +115,7 @@ export function ItemDialog(props: {
           <Typography variant="caption" color="text.secondary">每个{category.singularLabel}只属于一个分组；右键可打开、编辑、移动、复制或删除。</Typography>
           <Stack direction="row" spacing={1} justifyContent="flex-end">
             <Button onClick={props.onClose}>取消</Button>
-            <Button variant="contained" onClick={props.onSave} disabled={props.busy}>{props.editing?.id ? '保存' : '添加'}</Button>
+            <Button variant="contained" onClick={props.onSave} disabled={props.busy || !selection.valid}>{props.editing?.id ? '保存' : '添加'}</Button>
           </Stack>
         </Stack>
       </DialogContent>
