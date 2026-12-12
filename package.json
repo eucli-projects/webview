@@ -1,7 +1,7 @@
 {
   "name": "@fast-window/app-webview",
   "private": true,
-  "version": "0.1.17",
+  "version": "0.1.18",
   "packageManager": "pnpm@11.22.0",
   "type": "module",
   "scripts": {
