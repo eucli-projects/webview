@@ -74,11 +74,14 @@ function main() {
   const executablePath = path.join(runDir, 'webview.exe')
   if (!fs.existsSync(executablePath)) fail(`应用入口不存在：${executablePath}`)
 
+  const poisonWebviewDir = path.join(tempDir, 'poison-webview2-env')
   log(`静默拉起桌面客户端：${executablePath}（CDP ${cdpPort}）`)
   child = spawn(executablePath, ['--fw-launched', '--fw-action', 'hide'], {
     cwd: tempDir,
     env: {
       ...process.env,
+      // 模拟宿主或外部环境注入 WEBVIEW2_USER_DATA_FOLDER，验证 webview 不会被劫持到错误目录。
+      WEBVIEW2_USER_DATA_FOLDER: poisonWebviewDir,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${cdpPort}`,
     },
     stdio: 'inherit',

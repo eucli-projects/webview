@@ -134,10 +134,7 @@ fn main() {
         }
     };
     let desktop_identifier = launch.desktop_identifier(desktop_identifier());
-    if let Err(error) = launch.configure_webview_dir() {
-        eprintln!("[webview] {error}");
-        std::process::exit(1);
-    }
+    launch_config::sanitize_webview_env();
     if single_instance::forward_to_existing_instance(&fw_args, &desktop_identifier) {
         return;
     }

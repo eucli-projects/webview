@@ -360,9 +360,23 @@ $hits = @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | 
 [pscustomobject]@{ count = $hits.Count } | ConvertTo-Json -Compress
 `
 
-function assertWebview2UsesLeaseDataDir(dataDir) {
-  const probe = parseJsonOutput(runPowerShell(WEBVIEW2_PROCESS_SCRIPT, { VERIFY_DATA_DIR: dataDir }), 'WebView2 进程查询')
-  if (probe?.count < 1) fail(`未找到指向租约数据目录的 msedgewebview2.exe：${dataDir}`)
+function assertWebview2UsesLeaseDataDir(dataDir, tempDir) {
+  const expectedBrowserDir = path.join(dataDir, 'data', 'browser')
+  const probe = parseJsonOutput(
+    runPowerShell(WEBVIEW2_PROCESS_SCRIPT, { VERIFY_DATA_DIR: expectedBrowserDir }),
+    'WebView2 进程查询'
+  )
+  if (probe?.count < 1) {
+    fail(`未找到指向默认浏览器空间（data/browser）的 msedgewebview2.exe：${expectedBrowserDir}`)
+  }
+  const poisonDir = path.join(tempDir, 'poison-webview2-env')
+  if (fs.existsSync(poisonDir)) {
+    fail(`webview 被外部 WEBVIEW2_USER_DATA_FOLDER 劫持，产生了污染目录：${poisonDir}`)
+  }
+  const strayWebviewDir = path.join(dataDir, 'webview2')
+  if (fs.existsSync(strayWebviewDir)) {
+    fail(`webview 不应在实例根目录创建多余的 webview2 目录：${strayWebviewDir}`)
+  }
   return probe
 }
 
@@ -539,9 +553,9 @@ async function runInner() {
     checks.hiddenWindow = true
     log(`隐藏窗口核验通过：pids=${windowProbe.pids.join(',')}，可见应用窗口=${windowProbe.visibleAppWindowCount}`)
 
-    assertWebview2UsesLeaseDataDir(dataDir)
+    assertWebview2UsesLeaseDataDir(dataDir, tempDir)
     checks.webview2DataDir = true
-    log('WebView2 进程命令行指向租约数据目录')
+    log('WebView2 进程命令行指向租约默认浏览器空间（data/browser），未被外部环境变量劫持')
 
     if (!IS_WINDOWS) fail('playwright-cli attach 需要 Windows 环境')
     const probePath = path.join(tempDir, 'verify-desktop-silent-attach-probe.js')
