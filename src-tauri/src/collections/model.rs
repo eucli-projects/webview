@@ -98,7 +98,7 @@ pub struct CollectionItem {
     pub container_layout: Option<GridLayout>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<DesktopIcon>,
-    /// 浏览器空间标识：空串 = 默认共享空间；非空 = 独立登录空间（网址多账号身份）。
+    /// 浏览器空间标识：空串 = 内置默认空间；非空 = 自定义全局或站点空间。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub browser_space_id: String,
 }
@@ -561,22 +561,6 @@ pub fn renumber_page_order(workspace: &mut Workspace, group_id: &str) {
             Kind::Item(index) => workspace.items[*index].page_order = order,
             Kind::Container(index) => workspace.containers[*index].page_order = order,
         }
-    }
-}
-
-/// 新建多账号身份时生成不冲突的浏览器空间 ID：`space-<毫秒>`，冲突则递增毫秒。
-pub fn next_browser_space_id(workspace: &Workspace, base_ms: i64) -> String {
-    let mut ms = base_ms;
-    loop {
-        let candidate = format!("space-{ms}");
-        if !workspace
-            .items
-            .iter()
-            .any(|item| item.browser_space_id == candidate)
-        {
-            return candidate;
-        }
-        ms += 1;
     }
 }
 

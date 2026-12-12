@@ -11,6 +11,7 @@ pub mod groups;
 pub mod host_shortcuts;
 pub mod identities;
 pub mod items;
+mod login_spaces;
 pub mod migration;
 pub mod model;
 pub mod store;

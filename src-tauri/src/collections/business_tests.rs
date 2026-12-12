@@ -1,5 +1,7 @@
 //! 业务规则单测：分组级联、收纳夹生命周期、拖拽落点与布局重排。
 
+mod login_spaces;
+
 use std::path::PathBuf;
 
 use crate::collections::model::{CollectionTarget, DEFAULT_GROUP_ID};
@@ -374,6 +376,7 @@ fn add_with_independent_browser_space_assigns_space_and_meta() {
     assert!(!item.browser_space_id.is_empty());
     assert!(crate::browser_data::is_safe_space_id(&item.browser_space_id));
     let meta = crate::browser_data::read_identity_meta(dir.as_path(), &item.browser_space_id)
+        .expect("read metadata")
         .expect("identity meta");
     assert_eq!(meta.name, "站点");
     assert_eq!(meta.url, "https://site.example");
@@ -392,7 +395,9 @@ fn add_with_blank_space_id_and_flag_still_assigns_independent_space() {
     let view = items::add(dir.as_path(), input).expect("add");
     let item = view.items.last().expect("item").clone();
     assert!(!item.browser_space_id.is_empty());
-    assert!(crate::browser_data::read_identity_meta(dir.as_path(), &item.browser_space_id).is_some());
+    assert!(crate::browser_data::read_identity_meta(dir.as_path(), &item.browser_space_id)
+        .expect("read metadata")
+        .is_some());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -582,6 +587,7 @@ fn identity_name_is_independent_from_item_name() {
     items::update(dir.as_path(), rename).expect("rename item");
     let meta =
         crate::browser_data::read_identity_meta(dir.as_path(), &identity.browser_space_id)
+            .expect("read metadata")
             .expect("identity meta");
     assert_eq!(meta.name, "小号");
 
@@ -628,6 +634,7 @@ fn update_binding_space_seeds_meta_and_keeps_existing_name() {
         .clone();
     assert!(!updated.browser_space_id.is_empty());
     let meta = crate::browser_data::read_identity_meta(dir.as_path(), &updated.browser_space_id)
+        .expect("read metadata")
         .expect("seeded meta");
     assert_eq!(meta.name, "站点 0");
     assert!(meta.created_at_ms > 0);
@@ -654,6 +661,7 @@ fn update_binding_space_seeds_meta_and_keeps_existing_name() {
     bind.browser_space_id = Some(second_item.browser_space_id.clone());
     items::update(dir.as_path(), bind).expect("bind existing");
     let meta = crate::browser_data::read_identity_meta(dir.as_path(), &second_item.browser_space_id)
+        .expect("read metadata")
         .expect("identity meta");
     assert_eq!(meta.name, "保留名称");
     assert_eq!(meta.description, "保留描述");

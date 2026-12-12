@@ -104,6 +104,11 @@ pub async fn handle(
             to_value(items::add_identity(&data_dir, payload)?)
         }
         "collections.identity.list" => to_value(identities::list(&data_dir)?),
+        "collections.identity.create" => {
+            let payload: identities::IdentityCreatePayload = parse(params)?;
+            let _guard = write_lock(app).await;
+            to_value(identities::create(&data_dir, payload)?)
+        }
         "collections.identity.save" => {
             let payload: identities::IdentitySavePayload = parse(params)?;
             let _guard = write_lock(app).await;
