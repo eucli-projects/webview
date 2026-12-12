@@ -2,22 +2,21 @@ import * as React from 'react'
 import { Box, Button, Checkbox, Dialog, DialogContent, FormControlLabel, Stack, Typography } from '@mui/material'
 import { URL_CATEGORY } from './categoryRegistry'
 import { groupContainerCount, groupItemCount } from './groupMembership'
-import { itemHasBrowserSpace } from './utils'
-import type { ConfirmState, WorkspaceView } from './types'
+import type { ConfirmState, IdentityInfo, WorkspaceView } from './types'
 
-export function ConfirmDialog(props: { busy: boolean; confirm: ConfirmState; doc: WorkspaceView; onClose(): void; onConfirm(deleteBrowserSpace: boolean): void }) {
+export function ConfirmDialog(props: { busy: boolean; confirm: ConfirmState; identities: IdentityInfo[]; doc: WorkspaceView; onClose(): void; onConfirm(deleteBrowserSpace: boolean): void }) {
   const singularLabel = URL_CATEGORY.singularLabel
-  const [deleteBrowserSpace, setDeleteBrowserSpace] = React.useState(true)
-  React.useEffect(() => { setDeleteBrowserSpace(true) }, [props.confirm])
+  const [deleteBrowserSpace, setDeleteBrowserSpace] = React.useState(false)
+  React.useEffect(() => { setDeleteBrowserSpace(false) }, [props.confirm])
   const matchingGroupItemCount = props.confirm?.kind === 'group' ? groupItemCount(props.doc, props.confirm.id) : 0
   const matchingGroupContainerCount = props.confirm?.kind === 'group' ? groupContainerCount(props.doc, props.confirm.id) : 0
   const remainingGroups = props.confirm?.kind === 'group' ? props.doc.groups.filter(group => group.id !== props.confirm?.id) : []
   const groupObjectCount = matchingGroupItemCount + matchingGroupContainerCount
   const groupCannotBeRemoved = props.confirm?.kind === 'group' && groupObjectCount > 0 && remainingGroups.length === 0
   const containerItemCount = props.confirm?.kind === 'container' ? props.doc.items.filter(item => item.containerId === props.confirm?.id).length : 0
-  const identityItem = props.confirm?.kind === 'item'
-    ? props.doc.items.find(item => item.id === props.confirm?.id && itemHasBrowserSpace(item))
-    : undefined
+  const spaceId = props.confirm?.kind === 'item' ? props.doc.items.find(item => item.id === props.confirm?.id)?.browserSpaceId : undefined
+  const boundSpace = spaceId ? props.identities.find(space => space.spaceId === spaceId) : undefined
+  const canClearSite = boundSpace?.scope === 'site' && boundSpace.usedBy.length === 1
   const identityUsageCount = props.confirm?.kind === 'identity'
     ? props.doc.items.filter(item => item.browserSpaceId === props.confirm?.id).length
     : 0
@@ -31,11 +30,9 @@ export function ConfirmDialog(props: { busy: boolean; confirm: ConfirmState; doc
       ? `删除收纳夹“${props.confirm.label}”？夹内 ${containerItemCount} 个项目会移回桌面。`
       : props.confirm?.kind === 'identity'
         ? identityUsageCount
-          ? `删除登录信息“${props.confirm.label || ''}”？使用它的 ${identityUsageCount} 个图标会保留独立空间身份，但需要重新登录。`
-          : `删除登录信息“${props.confirm.label || ''}”？该登录数据将被清除。`
-        : identityItem
-          ? `删除账号身份“${props.confirm?.label || ''}”？该身份的登录数据会一并清除。`
-          : `删除${singularLabel}“${props.confirm?.label || ''}”？`
+          ? `清空站点空间“${props.confirm.label}”？使用它的 ${identityUsageCount} 个图标会保留绑定，打开时需要重新登录。`
+          : `删除登录空间“${props.confirm.label}”？其中所有网站的本地登录状态和浏览数据都将被清除，无法恢复。`
+        : `删除${singularLabel}“${props.confirm?.label || ''}”？${spaceId && !canClearSite ? '登录空间及其中的数据将保留。' : ''}`
   return (
     <Dialog open={Boolean(props.confirm)} onClose={props.onClose} fullWidth maxWidth="xs">
       <DialogContent sx={{ p: 3 }}>
@@ -46,16 +43,16 @@ export function ConfirmDialog(props: { busy: boolean; confirm: ConfirmState; doc
               {message}
             </Typography>
           </Box>
-          {identityItem ? (
+          {canClearSite ? (
             <FormControlLabel
               control={<Checkbox checked={deleteBrowserSpace} onChange={event => setDeleteBrowserSpace(event.target.checked)} />}
-              label="同时清除该身份的登录数据（取消勾选则保留数据，可在设置里检测并清理）"
+              label="同时清除该站点空间及其登录数据（不可恢复）"
               sx={{ alignItems: 'flex-start', '& .MuiFormControlLabel-label': { fontSize: 14, color: 'text.secondary' } }}
             />
           ) : null}
           <Stack direction="row" spacing={1} justifyContent="flex-end">
             <Button onClick={props.onClose}>取消</Button>
-            <Button color="error" variant="contained" onClick={() => props.onConfirm(deleteBrowserSpace)} disabled={props.busy || groupCannotBeRemoved}>确认删除</Button>
+            <Button color="error" variant="contained" onClick={() => props.onConfirm(canClearSite && deleteBrowserSpace)} disabled={props.busy || groupCannotBeRemoved}>确认删除</Button>
           </Stack>
         </Stack>
       </DialogContent>

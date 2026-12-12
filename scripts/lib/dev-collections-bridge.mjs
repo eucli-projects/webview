@@ -6,6 +6,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { clearUnusedSite, createLoginSpace, listLoginSpaces, removeLoginSpace, resolveLoginSpace, saveLoginSpace } from './dev-login-spaces.mjs'
 
 const STORE_FILE_NAME = 'dev-collections-workspace.json'
 const MAX_REQUEST_BYTES = 4 * 1024 * 1024
@@ -206,7 +207,7 @@ function createWorkspaceStore(dataDir) {
     return view()
   }
 
-  return { storePath, view, mutate }
+  return { storePath, view, mutate, identities: () => listLoginSpaces(doc) }
 }
 
 function addGroup(store, params) {
@@ -315,8 +316,6 @@ function normalizeItemInput(input, doc, allowNewId) {
   const layout = normalizeLayout(input.layout, 'item.layout')
   const containerLayout = normalizeLayout(input.containerLayout, 'item.containerLayout')
   if (!containerId && containerLayout) fail('item.containerLayout 需要 containerId')
-  let browserSpaceId = String(input.browserSpaceId ?? '').trim()
-  if (!browserSpaceId && input.independentBrowserSpace) browserSpaceId = `space-${now}`
   const item = {
     id,
     name,
@@ -331,6 +330,8 @@ function normalizeItemInput(input, doc, allowNewId) {
   if (containerId) item.containerId = containerId
   if (layout) item.layout = layout
   if (containerLayout) item.containerLayout = containerLayout
+  const previous = allowNewId ? undefined : doc.workspace.items.find(current => current.id === id)
+  const browserSpaceId = resolveLoginSpace(doc, input, item, previous)
   if (browserSpaceId) item.browserSpaceId = browserSpaceId
   const icon = normalizeIcon(input.icon, 'item.icon')
   if (icon) item.icon = icon
@@ -363,10 +364,22 @@ function updateItem(store, params) {
       if (!next.layout) next.layout = existing.layout
       if (!next.containerLayout) next.containerLayout = existing.containerLayout
     }
-    const keepsBrowserSpace = input.browserSpaceId === undefined || input.browserSpaceId === null
-    if (keepsBrowserSpace && existing.browserSpaceId) next.browserSpaceId = existing.browserSpaceId
-    if (!next.browserSpaceId) delete next.browserSpaceId
     doc.workspace.items[index] = next
+  })
+}
+
+function addIdentity(store, params) {
+  const { id, name } = asObject(params, 'params')
+  return store.mutate(doc => {
+    const source = doc.workspace.items.find(item => item.id === id)
+    if (!source) fail(`条目不存在：${id}`)
+    const now = Date.now()
+    let serial = 1
+    while (doc.workspace.items.some(item => item.id === `${now}-identity-${serial}`)) serial++
+    doc.workspace.items.push(normalizeItemInput({
+      id: `${now}-identity-${serial}`, target: source.target, groupId: source.groupId, icon: source.icon,
+      name: trimText(name, MAX_ITEM_NAME_CHARS) || `${source.name} · 新身份`, independentBrowserSpace: true,
+    }, doc, true))
   })
 }
 
@@ -377,7 +390,8 @@ function removeItem(store, params) {
   return store.mutate(doc => {
     const index = doc.workspace.items.findIndex(item => item.id === id)
     if (index < 0) fail(`条目不存在：${id}`)
-    doc.workspace.items.splice(index, 1)
+    const [removed] = doc.workspace.items.splice(index, 1)
+    if (payload.deleteBrowserSpace) clearUnusedSite(doc, removed.browserSpaceId)
   })
 }
 
@@ -529,7 +543,20 @@ function dispatch(store, method, params) {
     case 'collections.ui-state.save':
       return saveUiState(store, params)
     case 'collections.identity.list':
-      return []
+      return store.identities()
+    case 'collections.identity.create': {
+      let spaceId
+      store.mutate(doc => { spaceId = createLoginSpace(doc, params) })
+      return spaceId
+    }
+    case 'collections.identity.save':
+      store.mutate(doc => saveLoginSpace(doc, params))
+      return null
+    case 'collections.identity.remove':
+      store.mutate(doc => removeLoginSpace(doc, params.spaceId))
+      return null
+    case 'collections.items.add-identity':
+      return addIdentity(store, params)
     case 'collections.groups.add':
       return addGroup(store, params)
     case 'collections.groups.update':

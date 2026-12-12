@@ -29,6 +29,7 @@ import {
   DESKTOP_ICON_SCALE_STEP,
   normalizeDesktopIconLayout,
 } from './folder-grid/iconLayout'
+import type { IdentityEditor } from './identities'
 import type { DataDirStatus, DesktopIconLayout, DesktopWallpaperView, IdentityInfo, WorkspaceView } from './types'
 
 type SettingsTab = 'general' | 'identities'
@@ -43,8 +44,8 @@ export function SettingsDialog(props: {
   status: DataDirStatus | null
   onClearWallpaper(): void
   onClose(): void
-  onDeleteIdentity(spaceId: string): void
-  onEditIdentity(spaceId: string): void
+  onDeleteIdentity(identity: IdentityInfo): void
+  onIdentityEditor(editor: IdentityEditor): void
   onPickDataDir(): void
   onPickWallpaper(): void
   onPreviewIconLayout(layout: DesktopIconLayout): void
@@ -69,11 +70,11 @@ export function SettingsDialog(props: {
         <Stack spacing={2.25}>
           <Box>
             <Typography variant="h2">设置</Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>管理桌面图标、壁纸、视频倍速、独立空间登录信息与数据目录。</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>管理桌面图标、壁纸、视频倍速、登录空间与数据目录。</Typography>
           </Box>
           <Tabs value={tab} onChange={(_, value: SettingsTab) => setTab(value)} variant="fullWidth">
             <Tab value="general" label="常规" />
-            <Tab value="identities" label="独立空间登录信息" />
+            <Tab value="identities" label="登录空间管理" />
           </Tabs>
           {tab === 'general' ? (
             <>
@@ -190,7 +191,7 @@ export function SettingsDialog(props: {
               busy={props.busy}
               identities={props.identities}
               onDelete={props.onDeleteIdentity}
-              onEdit={props.onEditIdentity}
+              onEditor={props.onIdentityEditor}
             />
           )}
           <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap">

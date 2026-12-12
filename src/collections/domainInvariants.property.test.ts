@@ -133,6 +133,7 @@ const clipboardTextArb: fc.Arbitrary<string> = fc.oneof(
 )
 
 const identityArb: fc.Arbitrary<IdentityInfo> = fc.record({
+  scope: fc.constantFrom('global' as const, 'site' as const),
   spaceId: fc.string({ maxLength: 8 }),
   name: fc.string({ maxLength: 8 }),
   url: fc.oneof(fc.webUrl({ validSchemes: ['http', 'https'] }), fc.string({ maxLength: 20 })),
@@ -395,18 +396,18 @@ describe('属性·剪贴板目标与登录信息来源', () => {
     }))
   })
 
-  it('登录信息过滤结果恒为输入子集，自身空间始终保留且主机一致', () => {
-    assertProperty(fc.property(fc.array(identityArb, { maxLength: 6 }), fc.string({ maxLength: 20 }), fc.string({ maxLength: 8 }), (identities, url, ownSpaceId) => {
-      const options = identityOptionsForUrl(identities, url, ownSpaceId)
+  it('所有全局空间始终可选，站点空间只在 host 一致时出现', () => {
+    const targets = fc.oneof(fc.webUrl({ validSchemes: ['http', 'https'] }), fc.string({ maxLength: 20 }))
+    assertProperty(fc.property(fc.array(identityArb, { maxLength: 6 }), targets, (identities, url) => {
+      const options = identityOptionsForUrl(identities, url)
       const host = identityHost(url)
-      expect(options.length).toBeLessThanOrEqual(identities.length)
+      const globals = identities.filter(identity => identity.scope === 'global')
+      const sites = identities.filter(identity => identity.scope === 'site' && host && identityHost(identity.url) === host)
+      expect(options.filter(space => space.scope === 'global')).toEqual(globals)
+      expect(options.filter(space => space.scope === 'site')).toEqual(sites)
       for (const identity of options) {
-        expect(identities).toContain(identity)
-        expect(identity.spaceId === ownSpaceId || (host !== '' && identityHost(identity.url) === host)).toBe(true)
         expect(identityDisplayName(identity)).toBe(identity.name || identity.spaceId)
       }
-      const ownSpaceIdentities = identities.filter(identity => identity.spaceId === ownSpaceId)
-      expect(options).toEqual(host === '' ? ownSpaceIdentities : identities.filter(identity => identity.spaceId === ownSpaceId || identityHost(identity.url) === host))
       return true
     }))
   })

@@ -13,7 +13,7 @@ import { ContainerDialog } from './DesktopDialogs'
 import { DesktopDragHint } from './DesktopDragHint'
 import { DesktopWallpaper } from './DesktopWallpaper'
 import { GroupDialog } from './GroupDialog'
-import { identityOptionsForUrl } from './identities'
+import { identityDisplayName } from './identities'
 import { IdentityCreateDialog } from './IdentityCreateDialog'
 import { IdentityDetailDialog } from './IdentityDetailDialog'
 import { ItemDialog } from './ItemDialog'
@@ -78,7 +78,6 @@ import {
   errorMessage,
   isInteractiveTarget,
   itemFormFromItem,
-  itemHasBrowserSpace,
   itemTemplate,
 } from './utils'
 
@@ -92,7 +91,6 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
   const [browserPageCount, setBrowserPageCount] = React.useState(0)
   const [status, setStatus] = React.useState<DataDirStatus | null>(null)
   const [client, setClient] = React.useState<DirectClient | null>(null)
-  const { identities, refresh: refreshIdentities } = useIdentityRegistry(client)
   const [doc, setDoc] = React.useState<WorkspaceView>(DEFAULT_WORKSPACE_VIEW)
   const [phase, setPhase] = React.useState<Phase>('starting')
   const [busy, setBusy] = React.useState(false)
@@ -115,9 +113,8 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
   const [confirm, setConfirm] = React.useState<ConfirmState>(null)
   const [identityDialog, setIdentityDialog] = React.useState<{ source: CollectionItem } | null>(null)
   const [identityName, setIdentityName] = React.useState('')
-  const [identityEditorSpaceId, setIdentityEditorSpaceId] = React.useState<string | null>(null)
+  const { identities, editor: spaceEditor, setEditor: setSpaceEditor, save: saveSpace, refresh: refreshIdentities } = useIdentityRegistry(client, doc.items, setBusy)
   const [itemSpace, setItemSpace] = React.useState('')
-  const [itemIndependentSpace, setItemIndependentSpace] = React.useState(false)
   const [contextMenu, setContextMenu] = React.useState<ContextMenuState>(null)
   const [pendingHostCommand, setPendingHostCommand] = React.useState<{ id: string; seq: number } | null>(null)
   const hostCommandSeqRef = React.useRef(0)
@@ -234,7 +231,7 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
   React.useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
       if (event.defaultPrevented || phase !== 'ready' || busy || !client) return
-      if (editing || settingsOpen || groupEditorOpen || containerEditorOpen || identityDialog || identityEditorSpaceId || confirm || containerView || containerDropView || desktopDrag || containerExtractDrag) return
+      if (editing || settingsOpen || groupEditorOpen || containerEditorOpen || identityDialog || spaceEditor || confirm || containerView || containerDropView || desktopDrag || containerExtractDrag) return
       if (isInteractiveTarget(event.target)) return
       const text = event.clipboardData?.getData('text/plain') || ''
       if (!text.trim()) return
@@ -243,7 +240,7 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
-  }, [busy, client, confirm, containerDropView, containerEditorOpen, containerExtractDrag, containerView, desktopDrag, doc, editing, groupEditorOpen, groupId, identityDialog, identityEditorSpaceId, phase, settingsOpen])
+  }, [busy, client, confirm, containerDropView, containerEditorOpen, containerExtractDrag, containerView, desktopDrag, doc, editing, groupEditorOpen, groupId, identityDialog, spaceEditor, phase, settingsOpen])
   React.useEffect(() => {
     const close = () => setContextMenu(null)
     window.addEventListener('resize', close)
@@ -284,7 +281,6 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
       setEditing(itemTemplate(target.groupId, target.containerId))
       setForm(createEmptyItemForm(target.groupId))
       setItemSpace('')
-      setItemIndependentSpace(false)
     } catch (e) {
       showToast(errorMessage(e, '请先创建分组，再添加收藏项'), 'error')
     }
@@ -294,11 +290,6 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
     cancelWebIconDiscovery()
     setEditing(item); setForm(itemFormFromItem(item)); setContextMenu(null)
     setItemSpace(item.browserSpaceId || '')
-    setItemIndependentSpace(itemHasBrowserSpace(item))
-  }
-
-  function openIdentityEditor(spaceId: string) {
-    setIdentityEditorSpaceId(spaceId)
   }
 
   function openAddIdentity(item: CollectionItem) {
@@ -326,21 +317,6 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
     }
   }
 
-  async function saveIdentityDetail(name: string, description: string) {
-    if (!client || !identityEditorSpaceId) return
-    setBusy(true)
-    try {
-      await client.request('collections.identity.save', { spaceId: identityEditorSpaceId, name, description })
-      setIdentityEditorSpaceId(null)
-      await refreshIdentities()
-      showToast('登录信息已保存', 'success')
-    } catch (e) {
-      showToast(errorMessage(e, '保存登录信息失败'), 'error')
-    } finally {
-      setBusy(false)
-    }
-  }
-
   async function removeIdentity(spaceId: string) {
     if (!client) return
     setBusy(true)
@@ -348,9 +324,9 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
       await client.request('collections.identity.remove', { spaceId })
       setConfirm(null)
       await refreshIdentities()
-      showToast('登录信息已删除', 'success')
+      showToast('登录空间已删除', 'success')
     } catch (e) {
-      showToast(errorMessage(e, '删除登录信息失败'), 'error')
+      showToast(errorMessage(e, '删除登录空间失败'), 'error')
     } finally {
       setBusy(false)
     }
@@ -414,9 +390,7 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
         updatedAtMs: now,
         layout: editing.layout,
         icon: draftIcon,
-        // 共享空间一律显式清空空间标识（解绑）；独立空间按所选登录信息绑定或新建。
-        browserSpaceId: itemIndependentSpace ? itemSpace : '',
-        independentBrowserSpace: itemIndependentSpace,
+        browserSpaceId: itemSpace,
       }
       const nextDoc = await client.request<WorkspaceView>(editing.id ? 'collections.items.update' : 'collections.items.add', { item: payload })
       setDoc(nextDoc); setEditing(null)
@@ -476,7 +450,7 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
   async function removeItem(item: CollectionItem, deleteBrowserSpace: boolean) {
     if (!client) return
     setBusy(true)
-    try { setDoc(await client.request<WorkspaceView>('collections.items.remove', { id: item.id, deleteBrowserSpace })); setConfirm(null); setContextMenu(null) }
+    try { setDoc(await client.request<WorkspaceView>('collections.items.remove', { id: item.id, deleteBrowserSpace })); setConfirm(null); setContextMenu(null); await refreshIdentities() }
     catch (e) { showToast(errorMessage(e, `删除${URL_CATEGORY.singularLabel}失败`), 'error') }
     finally { setBusy(false) }
   }
@@ -513,7 +487,7 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
   async function copyItemToGroup(item: CollectionItem, targetGroupId: string) {
     if (!client || item.groupId === targetGroupId) return
     setBusy(true)
-    try { setDoc(await client.request<WorkspaceView>('collections.items.copy-to-group', { id: item.id, groupId: targetGroupId })); setContextMenu(null) }
+    try { setDoc(await client.request<WorkspaceView>('collections.items.copy-to-group', { id: item.id, groupId: targetGroupId })); setContextMenu(null); await refreshIdentities() }
     catch (e) { showToast(errorMessage(e, '复制到分组失败'), 'error') }
     finally { setBusy(false) }
   }
@@ -1240,7 +1214,7 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
           onAddContainer={openAddContainer}
           onGroupChange={selectGroup}
           onOpenGroupEditor={() => openGroupEditor(selectedGroup)}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => { setSettingsOpen(true); void refreshIdentities() }}
           onReturnToBrowser={() => { void invoke('browser_stack_show_active').catch(() => {}) }}
           onSearchChange={setSearch}
         />
@@ -1318,12 +1292,10 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
           onResetIcon={() => updateFormIconDraft(null)}
           onSave={() => void saveItem()}
           onSelectIconCandidate={selectFormIconCandidate}
-          onChangeIndependentSpace={setItemIndependentSpace}
-          onChangeIdentity={setItemSpace}
-          onEditIdentity={openIdentityEditor}
-          identityOptions={identityOptionsForUrl(identities, form.target, itemSpace)}
+          identities={identities}
           identityValue={itemSpace}
-          independentSpace={itemIndependentSpace}
+          onChangeIdentity={setItemSpace}
+          onIdentityEditor={setSpaceEditor}
         />
 
         <GroupDialog
@@ -1350,12 +1322,14 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
           onSave={() => void saveIdentity()}
         />
 
-        <IdentityDetailDialog
-          busy={busy}
-          identity={identities.find(identity => identity.spaceId === identityEditorSpaceId) || null}
-          onClose={() => setIdentityEditorSpaceId(null)}
-          onSave={(name, description) => void saveIdentityDetail(name, description)}
-        />
+        {spaceEditor ? (
+          <IdentityDetailDialog
+            busy={busy}
+            editor={spaceEditor}
+            onClose={() => setSpaceEditor(null)}
+            onSave={saveSpace}
+          />
+        ) : null}
 
         <SettingsDialog
           busy={busy}
@@ -1367,11 +1341,8 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
           assetUrl={client?.assetUrl}
           onClearWallpaper={() => void saveDesktopWallpaper(null)}
           onClose={() => setSettingsOpen(false)}
-          onDeleteIdentity={spaceId => {
-            const identity = identities.find(current => current.spaceId === spaceId)
-            setConfirm({ kind: 'identity', id: spaceId, label: identity?.name || spaceId })
-          }}
-          onEditIdentity={openIdentityEditor}
+          onDeleteIdentity={identity => setConfirm({ kind: 'identity', id: identity.spaceId, label: identityDisplayName(identity) })}
+          onIdentityEditor={setSpaceEditor}
           onPickDataDir={() => void pickDataDir()}
           onPickWallpaper={() => void pickWallpaperImage()}
           onPreviewIconLayout={layout => setIconLayoutDraft(normalizeDesktopIconLayout(layout))}
@@ -1440,6 +1411,7 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
         <ConfirmDialog
           busy={busy}
           confirm={confirm}
+          identities={identities}
           doc={doc}
           onClose={() => setConfirm(null)}
           onConfirm={deleteBrowserSpace => {

@@ -17,7 +17,7 @@ export function IdentityCreateDialog(props: {
           <Box>
             <Typography variant="h2">新建账号身份</Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-              为“{props.sourceName}”创建一份独立的登录空间，可与原账号同时登录。
+              为“{props.sourceName}”创建一个新的站点空间和图标，可与原账号同时登录。
             </Typography>
           </Box>
           <TextField

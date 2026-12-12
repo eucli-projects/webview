@@ -5,12 +5,12 @@ use std::path::Path;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::collections::identities;
+use crate::collections::login_spaces::{self, CreateSpace};
 use crate::collections::model::{
-    default_item_name, find_container, next_browser_space_id, next_copy_item_id,
-    next_identity_item_id, next_page_order, normalize_group_id, normalize_icon_option, now_ms,
-    now_text, trim_max, validate_grid_layout, validate_target, CollectionItem, CollectionTarget,
-    DesktopIcon, GridLayout, Workspace, WorkspaceView, MAX_ITEM_NAME_CHARS,
+    default_item_name, find_container, next_copy_item_id, next_identity_item_id, next_page_order,
+    normalize_group_id, normalize_icon_option, now_ms, now_text, trim_max, validate_grid_layout,
+    validate_target, CollectionItem, CollectionTarget, DesktopIcon, GridLayout, Workspace,
+    WorkspaceView, MAX_ITEM_NAME_CHARS,
 };
 use crate::collections::store::{with_workspace, workspace_view};
 
@@ -50,7 +50,7 @@ pub struct ItemInput {
     /// 显式指定登录空间：None = 保持原值（编辑）/ 默认空间（新建）；Some("") = 解绑到默认空间。
     #[serde(default)]
     pub browser_space_id: Option<String>,
-    /// 新建时为条目分配独立登录空间（browserSpaceId 未显式给出时生效）。
+    /// 兼容旧版创建指令：未指定已有空间时，为图标新建站点空间。
     #[serde(default)]
     pub independent_browser_space: bool,
 }
@@ -64,12 +64,8 @@ pub struct IdPayload {
 #[serde(rename_all = "camelCase")]
 pub struct RemoveItemPayload {
     pub id: String,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub delete_browser_space: bool,
-}
-
-fn default_true() -> bool {
-    true
 }
 
 #[derive(Debug, Deserialize)]
@@ -96,43 +92,24 @@ pub struct ContainerSavePayload {
 }
 
 pub fn add(data_dir: &Path, input: ItemInput) -> Result<WorkspaceView, String> {
-    let mut created_space: Option<(String, String, String)> = None;
-    let view = with_workspace(data_dir, |doc| {
-        let mut item = normalize_item_input(input, &doc.workspace, true)?;
+    with_workspace(data_dir, |doc| {
+        let mut item = normalize_item_input(data_dir, input, &doc.workspace, None)?;
         item.page_order = next_page_order(&doc.workspace, &item.group_id);
-        if !item.browser_space_id.is_empty() {
-            created_space = Some((
-                item.browser_space_id.clone(),
-                item.name.clone(),
-                item.target.url.clone(),
-            ));
-        }
         doc.workspace.items.push(item);
         Ok(())
-    })?;
-    if let Some((space_id, name, url)) = created_space {
-        if let Err(error) = identities::ensure_meta(data_dir, &space_id, &name, &url) {
-            eprintln!("[webview] 身份元数据种子写入失败: {error}");
-        }
-    }
-    Ok(view)
+    })
 }
 
 pub fn update(data_dir: &Path, input: ItemInput) -> Result<WorkspaceView, String> {
-    let mut touched_space: Option<(String, String, String)> = None;
-    let view = with_workspace(data_dir, |doc| {
-        let keep_browser_space = input.browser_space_id.is_none();
-        let mut item = normalize_item_input(input, &doc.workspace, false)?;
-        let Some(index) = doc.workspace.items.iter().position(|i| i.id == item.id) else {
-            return Err(format!("item not found: {}", item.id));
+    with_workspace(data_dir, |doc| {
+        let id = input.id.trim();
+        let Some(index) = doc.workspace.items.iter().position(|i| i.id == id) else {
+            return Err(format!("item not found: {id}"));
         };
-        let existing = doc.workspace.items[index].clone();
+        let existing = &doc.workspace.items[index];
+        let mut item = normalize_item_input(data_dir, input, &doc.workspace, Some(existing))?;
         item.created_at_ms = existing.created_at_ms;
         item.created_at = existing.created_at.clone();
-        // 未显式指定登录空间时保持原值（编辑不改变身份）。
-        if keep_browser_space {
-            item.browser_space_id = existing.browser_space_id.clone();
-        }
         if item.group_id == existing.group_id {
             item.page_order = existing.page_order;
             item.container_id = existing.container_id.clone();
@@ -145,23 +122,9 @@ pub fn update(data_dir: &Path, input: ItemInput) -> Result<WorkspaceView, String
         } else {
             item.page_order = next_page_order(&doc.workspace, &item.group_id);
         }
-        if !item.browser_space_id.is_empty() && item.browser_space_id != existing.browser_space_id {
-            touched_space = Some((
-                item.browser_space_id.clone(),
-                item.name.clone(),
-                item.target.url.clone(),
-            ));
-        }
         doc.workspace.items[index] = item;
         Ok(())
-    })?;
-    // 绑定到尚无元数据的空间（新建独立分配/手工目录缺失）时补种子；已有元数据不动。
-    if let Some((space_id, name, url)) = touched_space {
-        if let Err(error) = identities::ensure_meta(data_dir, &space_id, &name, &url) {
-            eprintln!("[webview] 身份元数据种子写入失败: {error}");
-        }
-    }
-    Ok(view)
+    })
 }
 
 pub fn remove(
@@ -179,12 +142,18 @@ pub fn remove(
             return Err(format!("item not found: {id}"));
         };
         let removed = doc.workspace.items.remove(index);
-        removed_space_id = removed.browser_space_id;
+        // 只有明确是站点空间、且用户请求同步清理时，才允许随最后一个图标清理。
+        if delete_browser_space
+            && !removed.browser_space_id.is_empty()
+            && crate::browser_data::read_identity_meta(data_dir, &removed.browser_space_id)?
+                .is_some_and(|meta| meta.scope == crate::browser_data::IdentityScope::Site)
+        {
+            removed_space_id = removed.browser_space_id;
+        }
         Ok(())
     })?;
     // 同一身份空间可能被多个条目共享（如复制到分组）；仅当没有其他引用时才清理。
-    if delete_browser_space
-        && !removed_space_id.is_empty()
+    if !removed_space_id.is_empty()
         && !view
             .items
             .iter()
@@ -197,8 +166,7 @@ pub fn remove(
 
 /// 新建多账号身份：复制源条目为独立浏览器空间的副本，落在同分组桌面。
 pub fn add_identity(data_dir: &Path, payload: AddIdentityPayload) -> Result<WorkspaceView, String> {
-    let mut created_space: Option<(String, String, String)> = None;
-    let view = with_workspace(data_dir, |doc| {
+    with_workspace(data_dir, |doc| {
         let source_id = payload.id.trim();
         if source_id.is_empty() {
             return Err("item id is required".to_string());
@@ -217,7 +185,6 @@ pub fn add_identity(data_dir: &Path, payload: AddIdentityPayload) -> Result<Work
         let now_string = now_text();
         let mut identity = source;
         identity.id = next_identity_item_id(&doc.workspace, now);
-        identity.browser_space_id = next_browser_space_id(&doc.workspace, now);
         identity.name = identity_name(&payload.name, &identity.name);
         identity.page_order = next_page_order(&doc.workspace, &identity.group_id);
         identity.container_id.clear();
@@ -227,20 +194,14 @@ pub fn add_identity(data_dir: &Path, payload: AddIdentityPayload) -> Result<Work
         identity.updated_at = now_string.clone();
         identity.created_at_ms = now;
         identity.updated_at_ms = now;
-        created_space = Some((
-            identity.browser_space_id.clone(),
-            identity.name.clone(),
-            identity.target.url.clone(),
-        ));
+        identity.browser_space_id = login_spaces::create(
+            data_dir,
+            &doc.workspace.items,
+            CreateSpace::site(&identity.name, &identity.target.url),
+        )?;
         doc.workspace.items.push(identity);
         Ok(())
-    })?;
-    if let Some((space_id, name, url)) = created_space {
-        if let Err(error) = identities::ensure_meta(data_dir, &space_id, &name, &url) {
-            eprintln!("[webview] 身份元数据种子写入失败: {error}");
-        }
-    }
-    Ok(view)
+    })
 }
 
 fn identity_name(input: &str, source_name: &str) -> String {
@@ -253,11 +214,7 @@ fn identity_name(input: &str, source_name: &str) -> String {
 }
 
 /// 打开条目：交给内嵌浏览栈（新建独立页面）。
-pub async fn open(
-    app: &tauri::AppHandle,
-    data_dir: &Path,
-    raw_id: &str,
-) -> Result<Value, String> {
+pub async fn open(app: &tauri::AppHandle, data_dir: &Path, raw_id: &str) -> Result<Value, String> {
     let view = workspace_view(data_dir)?;
     let id = raw_id.trim();
     let item = view
@@ -266,15 +223,7 @@ pub async fn open(
         .find(|item| item.id == id)
         .ok_or_else(|| format!("item not found: {id}"))?;
 
-    // 只在空间尚无元数据时补种子（不覆盖登录信息自己的名称）。
-    if let Err(error) = identities::ensure_meta(
-        data_dir,
-        &item.browser_space_id,
-        &item.name,
-        &item.target.url,
-    ) {
-        eprintln!("[webview] 身份元数据种子写入失败: {error}");
-    }
+    login_spaces::ensure_item_space(data_dir, item)?;
 
     let icon = item
         .icon
@@ -331,7 +280,13 @@ pub fn copy_to_group(data_dir: &Path, payload: TransferPayload) -> Result<Worksp
             return Err("item id is required".to_string());
         }
         let target_group_id = normalize_group_id(&payload.group_id, &doc.workspace.groups)?;
-        let Some(source) = doc.workspace.items.iter().find(|item| item.id == id).cloned() else {
+        let Some(source) = doc
+            .workspace
+            .items
+            .iter()
+            .find(|item| item.id == id)
+            .cloned()
+        else {
             return Err(format!("item not found: {id}"));
         };
         if source.group_id == target_group_id {
@@ -356,7 +311,10 @@ pub fn copy_to_group(data_dir: &Path, payload: TransferPayload) -> Result<Worksp
 }
 
 /// 移入 / 移出收纳夹。`container_id` 为空串表示移出到桌面。
-pub fn container_save(data_dir: &Path, payload: ContainerSavePayload) -> Result<WorkspaceView, String> {
+pub fn container_save(
+    data_dir: &Path,
+    payload: ContainerSavePayload,
+) -> Result<WorkspaceView, String> {
     if payload.ids.is_empty() {
         return workspace_view(data_dir);
     }
@@ -408,15 +366,16 @@ pub fn container_save(data_dir: &Path, payload: ContainerSavePayload) -> Result<
 }
 
 fn normalize_item_input(
+    data_dir: &Path,
     input: ItemInput,
     workspace: &Workspace,
-    allow_new_id: bool,
+    previous: Option<&CollectionItem>,
 ) -> Result<CollectionItem, String> {
     let now = now_ms();
     let now_string = now_text();
 
     let mut id = input.id.trim().to_string();
-    if id.is_empty() && allow_new_id {
+    if id.is_empty() && previous.is_none() {
         id = format!("{now}");
     }
     if id.is_empty() {
@@ -454,25 +413,22 @@ fn normalize_item_input(
             Some(layout)
         }
     };
-    let independent_browser_space = input.independent_browser_space;
-    // 空值（未提供 / 空串 / 空白）统一视为"未指定空间"：由独立空间意图决定，
-    // 编辑解绑与新建共享都不会吞掉独立空间请求（事实源唯一）。
-    let browser_space_id = match input
-        .browser_space_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        Some(value) => {
-            if crate::browser_data::is_safe_space_id(value) {
-                value.to_string()
-            } else {
-                return Err(format!("非法浏览器空间标识: {value}"));
-            }
-        }
-        None if independent_browser_space => next_browser_space_id(workspace, now),
-        None => String::new(),
-    };
+    let icon = normalize_icon_option(input.icon)?;
+    let requested = input.browser_space_id.as_deref().map(str::trim);
+    let browser_space_id =
+        if input.independent_browser_space && requested.unwrap_or_default().is_empty() {
+            login_spaces::create(
+                data_dir,
+                &workspace.items,
+                CreateSpace::site(&name, &target.url),
+            )?
+        } else {
+            let selected = requested
+                .or_else(|| previous.map(|item| item.browser_space_id.as_str()))
+                .unwrap_or_default();
+            login_spaces::validate_binding(data_dir, selected, &target.url, previous)?;
+            selected.to_string()
+        };
 
     Ok(CollectionItem {
         id,
@@ -503,7 +459,7 @@ fn normalize_item_input(
         },
         layout,
         container_layout,
-        icon: normalize_icon_option(input.icon)?,
+        icon,
         browser_space_id,
     })
 }

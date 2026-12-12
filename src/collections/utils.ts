@@ -30,7 +30,7 @@ export function itemFormFromItem(item: CollectionItem): CollectionItemFormState 
   return { name: item.name, target: itemTargetValue(item), groupId: item.groupId, newGroupName: '', icon: iconAppearanceStateForItem(item) }
 }
 
-/** 多账号身份的统一判定事实源：条目是否拥有独立登录空间。 */
+/** 非默认登录空间（自定义全局空间或站点空间）均显示身份标记。 */
 export function itemHasBrowserSpace(item: Pick<CollectionItem, 'browserSpaceId'>): boolean {
   return Boolean(item.browserSpaceId)
 }

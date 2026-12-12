@@ -84,10 +84,21 @@ pub(crate) fn ensure_identity_dir(
     Ok(dir)
 }
 
-/// 身份空间元数据：来源展示信息（名称与描述独立于图标，创建时间供管理页展示）。
-#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+/// 旧版独立空间均为站点空间。只有显式标记的空间才可跨站点复用。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum IdentityScope {
+    Global,
+    #[default]
+    Site,
+}
+
+/// 标签和适用范围独立于引用此空间的图标。
+#[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct IdentityMeta {
+    #[serde(default)]
+    pub scope: IdentityScope,
     pub name: String,
     pub url: String,
     /// 描述/备注；旧数据缺省为空。
@@ -108,15 +119,28 @@ pub(crate) fn write_identity_meta(
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建身份空间目录失败: {e}"))?;
     let payload =
         serde_json::to_string_pretty(meta).map_err(|e| format!("序列化身份元数据失败: {e}"))?;
-    std::fs::write(dir.join(IDENTITY_META_FILE), format!("{payload}\n"))
-        .map_err(|e| format!("写入身份元数据失败: {e}"))
+    let path = dir.join(IDENTITY_META_FILE);
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, format!("{payload}
+"))
+        .and_then(|()| std::fs::rename(&tmp, &path))
+        .map_err(|e| format!("写入登录空间 {space_id} 失败: {e}"))
 }
 
-/// 读取身份空间元数据；文件缺失或损坏时返回 None。
-pub(crate) fn read_identity_meta(data_dir: &Path, space_id: &str) -> Option<IdentityMeta> {
-    let dir = identity_dir(data_dir, space_id).ok()?;
-    let text = std::fs::read_to_string(dir.join(IDENTITY_META_FILE)).ok()?;
-    serde_json::from_str(&text).ok()
+/// 缺少元数据的旧空间可补种子；读取错误或损坏绝不能当作新站点空间覆盖。
+pub(crate) fn read_identity_meta(
+    data_dir: &Path,
+    space_id: &str,
+) -> Result<Option<IdentityMeta>, String> {
+    let path = identity_dir(data_dir, space_id)?.join(IDENTITY_META_FILE);
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("读取登录空间 {space_id} 失败: {e}")),
+    };
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|e| format!("登录空间 {space_id} 信息损坏: {e}"))
 }
 
 /// 身份空间目录创建时间（毫秒）；读取失败或系统不支持时返回 0。
@@ -133,14 +157,18 @@ pub(crate) fn identity_dir_created_ms(data_dir: &Path, space_id: &str) -> i64 {
 }
 
 /// 列举身份空间目录名（仅安全标识）。
-pub(crate) fn list_identity_spaces(data_dir: &Path) -> Vec<String> {
+pub(crate) fn list_identity_spaces(data_dir: &Path) -> Result<Vec<String>, String> {
     let root = data_dir.join(IDENTITY_DIR_NAME);
-    let Ok(entries) = std::fs::read_dir(&root) else {
-        return Vec::new();
+    let read_error = |e| format!("读取登录空间列表失败: {e}");
+    let entries = match std::fs::read_dir(&root) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(read_error(e)),
     };
     let mut spaces = Vec::new();
-    for entry in entries.flatten() {
-        if !entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+    for entry in entries {
+        let entry = entry.map_err(read_error)?;
+        if !entry.file_type().map_err(read_error)?.is_dir() {
             continue;
         }
         let name = entry.file_name().to_string_lossy().to_string();
@@ -149,7 +177,7 @@ pub(crate) fn list_identity_spaces(data_dir: &Path) -> Vec<String> {
         }
     }
     spaces.sort();
-    spaces
+    Ok(spaces)
 }
 
 /// 删除条目的身份空间（尽力而为：失败仅记录，不影响条目删除结果）。
