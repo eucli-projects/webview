@@ -11,6 +11,7 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 
 pub(crate) const LAUNCH_CONFIG_FILE: &str = "launch.local.json";
+pub(crate) const WEBVIEW2_USER_DATA_FOLDER_ENV: &str = "WEBVIEW2_USER_DATA_FOLDER";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -28,6 +29,21 @@ pub(crate) struct LaunchConfig {
 }
 
 static CURRENT: OnceLock<LaunchConfig> = OnceLock::new();
+
+#[cfg(test)]
+pub(crate) fn webview_env_test_lock() -> &'static std::sync::Mutex<()> {
+    static LOCK: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+}
+
+/// 清除可能从宿主或外部进程继承的 `WEBVIEW2_USER_DATA_FOLDER` 环境变量。
+///
+/// `webview` 通过 `WebviewWindowBuilder::data_directory` 独立管理默认空间（`data/browser`）
+/// 与多账号身份空间（`data/browser-profiles/<space_id>`）；WebView2 环境变量优先级更高，
+/// 一旦存在会全局覆盖所有窗口的 `data_directory`，导致登录态丢失与多账号串号。
+pub(crate) fn sanitize_webview_env() {
+    std::env::remove_var(WEBVIEW2_USER_DATA_FOLDER_ENV);
+}
 
 /// 读取本体旁边的启动配置，整个进程只读一次。
 pub(crate) fn init() -> Result<&'static LaunchConfig, String> {
@@ -52,23 +68,6 @@ impl LaunchConfig {
 
     pub(crate) fn data_dir_override(&self) -> Option<&Path> {
         self.data_dir.as_deref()
-    }
-
-    /// 实例根目录：指定了数据目录就用它，否则以程序本体为锚。
-    pub(crate) fn instance_root(&self) -> Result<PathBuf, String> {
-        match self.data_dir_override() {
-            Some(dir) => Ok(dir.to_path_buf()),
-            None => crate::app_layout::default_instance_root(),
-        }
-    }
-
-    /// 内嵌浏览器内核的数据始终放在实例根目录下，不落到系统盘。
-    pub(crate) fn configure_webview_dir(&self) -> Result<(), String> {
-        let webview_dir = self.instance_root()?.join("webview2");
-        fs::create_dir_all(&webview_dir)
-            .map_err(|e| format!("创建浏览器内核数据目录 {} 失败: {e}", webview_dir.display()))?;
-        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", webview_dir);
-        Ok(())
     }
 }
 
@@ -157,5 +156,58 @@ mod tests {
         assert!(parse(r#"{ "devServerPort": 0 }"#).is_err());
         assert!(parse(r#"{ "unknown": 1 }"#).is_err());
         assert!(parse("not json").is_err());
+    }
+
+    #[test]
+    fn sanitize_webview_env_clears_inherited_override() {
+        let _guard = webview_env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var_os(WEBVIEW2_USER_DATA_FOLDER_ENV);
+        std::env::set_var(WEBVIEW2_USER_DATA_FOLDER_ENV, r"C:\webview-poison-override");
+        sanitize_webview_env();
+        assert_eq!(std::env::var_os(WEBVIEW2_USER_DATA_FOLDER_ENV), None);
+        if let Some(value) = prev {
+            std::env::set_var(WEBVIEW2_USER_DATA_FOLDER_ENV, value);
+        } else {
+            std::env::remove_var(WEBVIEW2_USER_DATA_FOLDER_ENV);
+        }
+    }
+
+    fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if path.is_dir() {
+                collect_rs_files(&path, out);
+            } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    #[test]
+    fn production_rust_sources_never_set_webview2_user_data_folder_env() {
+        let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        collect_rs_files(&src_dir, &mut files);
+        let mut violations = Vec::new();
+        for file in files {
+            let text = fs::read_to_string(&file).unwrap();
+            let production_part = text.split("#[cfg(test)]").next().unwrap_or(&text);
+            for (index, line) in production_part.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("");
+                if code.contains("set_var")
+                    && (code.contains("WEBVIEW2_USER_DATA_FOLDER")
+                        || code.contains("WEBVIEW2_USER_DATA_FOLDER_ENV"))
+                {
+                    violations.push(format!("{}:{}", file.display(), index + 1));
+                }
+            }
+        }
+        assert!(
+            violations.is_empty(),
+            "禁止在生产代码中设置 WEBVIEW2_USER_DATA_FOLDER 环境变量，发现违规: {violations:?}"
+        );
     }
 }

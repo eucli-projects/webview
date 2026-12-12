@@ -626,4 +626,20 @@ mod tests {
         assert!(!staging_dir(&target).exists());
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn default_and_identity_spaces_isolate_distinct_directories_under_data_dir() {
+        let data_dir = Path::new("app/data");
+        let default_space = data_dir.join(BROWSER_DIR_NAME);
+        let space_a = identity_dir(data_dir, "space-alpha").unwrap();
+        let space_b = identity_dir(data_dir, "space-beta").unwrap();
+
+        assert_eq!(default_space, PathBuf::from("app/data/browser"));
+        assert_eq!(space_a, PathBuf::from("app/data/browser-profiles/space-alpha"));
+        assert_eq!(space_b, PathBuf::from("app/data/browser-profiles/space-beta"));
+        assert_ne!(default_space, space_a);
+        assert_ne!(space_a, space_b);
+        assert!(!is_nested(&default_space, &space_a));
+        assert!(!is_nested(&space_a, &space_b));
+    }
 }
