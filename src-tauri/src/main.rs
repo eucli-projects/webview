@@ -189,6 +189,7 @@ fn main() {
             browser_commands::browser_stack_pages,
             browser_commands::browser_stack_activate_page,
             browser_commands::browser_stack_close_page,
+            browser_commands::browser_stack_reorder_pages,
             browser_commands::browser_stack_set_bar_panel,
             browser_commands::browser_stack_set_active_rate,
             browser_commands::host_back,

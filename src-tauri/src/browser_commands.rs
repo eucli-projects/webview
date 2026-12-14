@@ -370,6 +370,14 @@ pub(crate) async fn browser_stack_close_page(
 }
 
 #[tauri::command]
+pub(crate) async fn browser_stack_reorder_pages(
+    app: tauri::AppHandle,
+    labels: Vec<String>,
+) -> Result<(), String> {
+    browser_stack::browser_stack_reorder_pages(&app, &labels)
+}
+
+#[tauri::command]
 pub(crate) async fn browser_stack_set_bar_panel(
     app: tauri::AppHandle,
     open: bool,
