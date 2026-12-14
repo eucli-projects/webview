@@ -6,6 +6,8 @@ use serde_json::{Map, Value};
 pub(crate) const WEBVIEW_SETTINGS_KEY: &str = "webview";
 /// 浏览栈窗口边界键（app.json）
 pub(crate) const BROWSER_WINDOW_BOUNDS_KEY: &str = "browserWindowBounds";
+/// 浏览器下载设置键（app.json）
+pub(crate) const BROWSER_DOWNLOADS_SETTINGS_KEY: &str = "browserDownloads";
 
 pub(crate) fn app_config_path(app: &tauri::AppHandle) -> PathBuf {
     crate::data_dir::resolve_data_dir(app)

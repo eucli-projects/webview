@@ -752,6 +752,7 @@ fn dispose_stack_windows(app: &tauri::AppHandle) {
         let _ = window.destroy();
     }
 
+    crate::browser_downloads::cleanup_all_closed(app);
     emit_pages_updated(app);
 }
 
@@ -827,6 +828,7 @@ pub(crate) fn browser_stack_close_page(app: &tauri::AppHandle, label: &str) -> R
     if let Some(window) = app.get_webview_window(label) {
         let _ = window.destroy();
     }
+    crate::browser_downloads::cleanup_for_closed_page(app, label);
 
     let stack_visible = bar_window(app)
         .map(|bar| bar.is_visible().unwrap_or(false))

@@ -6,6 +6,7 @@ mod backend_lifecycle;
 mod backend_sidecar;
 mod browser_commands;
 mod browser_data;
+mod browser_downloads;
 mod browser_stack;
 mod collections;
 mod control_server;
@@ -75,6 +76,7 @@ async fn pick_data_dir(
         state.set_runtime_error(error.clone());
         return Err(error);
     }
+    browser_downloads::emit_all_updates(&app);
     Ok(Some(data_dir::data_dir_status(&app, None)?))
 }
 
@@ -149,6 +151,7 @@ fn main() {
     let window_state = Arc::new(FwWindowState::default());
     let window_state_setup = window_state.clone();
     let browser_stack_state = browser_stack::BrowserWindowState::default();
+    let browser_downloads_state = browser_downloads::BrowserDownloadsState::default();
     let shutdown_state = ShutdownState::new(
         backend_state.clone(),
         window_state.clone(),
@@ -161,6 +164,7 @@ fn main() {
         .manage(backend_state)
         .manage(window_state)
         .manage(browser_stack_state)
+        .manage(browser_downloads_state)
         .manage(CollectionsIoLock::default())
         .invoke_handler(tauri::generate_handler![
             backend_endpoint,
@@ -195,6 +199,18 @@ fn main() {
             browser_commands::browser_video_set_rate,
             browser_commands::browser_video_toggle_preset,
             browser_commands::window_start_dragging,
+            browser_commands::get_browser_download_settings,
+            browser_commands::pick_browser_download_dir,
+            browser_commands::reset_browser_download_dir,
+            browser_commands::open_browser_download_dir,
+            browser_commands::browser_downloads_list,
+            browser_commands::browser_download_open_file,
+            browser_commands::browser_download_reveal_file,
+            browser_commands::browser_download_remove,
+            browser_commands::browser_download_pause,
+            browser_commands::browser_download_resume,
+            browser_commands::browser_download_cancel,
+            browser_commands::browser_downloads_clear,
         ])
         .setup(move |app| {
             // 浏览器数据目录必须在任何 WebView 创建之前定稿并完成旧数据搬迁。
