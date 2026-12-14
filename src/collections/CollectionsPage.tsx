@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { Box } from '@mui/material'
 import { BROWSER_PAGES_UPDATED_EVENT, type BrowserPagesPayload } from '../browserPages'
+import type { BrowserDownloadSettings } from '../browserDownloads'
 import { URL_CATEGORY } from './categoryRegistry'
 import { parseClipboardTextTarget } from './clipboardTextTarget'
 import { clipboardImageDataUrlFromClipboard, clipboardImageDataUrlFromPasteEvent } from './clipboardImage'
@@ -22,7 +23,14 @@ import { SettingsDialog } from './SettingsDialog'
 import { StatusNotice } from './StatusNotice'
 import { useToast } from './toast'
 import { useIdentityRegistry } from './useIdentityRegistry'
-import { createCollectionsClient, resolveDataDirStatus } from './collectionsClient'
+import {
+  createCollectionsClient,
+  openBrowserDownloadDir,
+  pickBrowserDownloadDir,
+  resetBrowserDownloadDir,
+  resolveBrowserDownloadSettings,
+  resolveDataDirStatus,
+} from './collectionsClient'
 import { isTauriRuntime } from '../tauriRuntime'
 import { iconAppearanceCandidateFromWebIcon, importedIconCandidateId, upsertIconCandidate, upsertIconCandidates } from './iconAppearanceModel'
 import { resolveContainerDropSurface } from './containerDropResolution'
@@ -90,6 +98,7 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
   const [launchInfo, setLaunchInfo] = React.useState<FwLaunchInfo>(DEFAULT_LAUNCH_INFO)
   const [browserPageCount, setBrowserPageCount] = React.useState(0)
   const [status, setStatus] = React.useState<DataDirStatus | null>(null)
+  const [downloadSettings, setDownloadSettings] = React.useState<BrowserDownloadSettings | null>(null)
   const [client, setClient] = React.useState<DirectClient | null>(null)
   const [doc, setDoc] = React.useState<WorkspaceView>(DEFAULT_WORKSPACE_VIEW)
   const [phase, setPhase] = React.useState<Phase>('starting')
@@ -141,11 +150,18 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
     webIconDiscovery.cancel()
   }, [webIconDiscovery])
 
+  const refreshDownloadSettings = React.useCallback(async (fallbackDataDir?: string | null) => {
+    const next = await resolveBrowserDownloadSettings(fallbackDataDir).catch(() => null)
+    setDownloadSettings(next)
+    return next
+  }, [])
+
   const refreshStatus = React.useCallback(async () => {
     const next = await resolveDataDirStatus().catch(() => null)
     setStatus(next)
+    await refreshDownloadSettings(next?.dataDir)
     return next
-  }, [])
+  }, [refreshDownloadSettings])
 
   const connect = React.useCallback(async () => {
     cancelWebIconDiscovery()
@@ -1167,6 +1183,42 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
     finally { setBusy(false) }
   }
 
+  async function pickDownloadDir() {
+    setBusy(true)
+    try {
+      const next = await pickBrowserDownloadDir()
+      if (next) {
+        setDownloadSettings(next)
+        showToast('已更新浏览器下载目录', 'success')
+      }
+    } catch (e) {
+      showToast(errorMessage(e, '更改浏览器下载目录失败'), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function resetDownloadDir() {
+    setBusy(true)
+    try {
+      const next = await resetBrowserDownloadDir()
+      setDownloadSettings(next)
+      showToast('已恢复默认下载目录', 'success')
+    } catch (e) {
+      showToast(errorMessage(e, '恢复默认下载目录失败'), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function openDownloadDir() {
+    try {
+      await openBrowserDownloadDir()
+    } catch (e) {
+      showToast(errorMessage(e, '打开下载目录失败'), 'error')
+    }
+  }
+
   function selectGroup(nextGroupId: string) {
     const resolvedGroupId = resolveGroupSelection(doc, nextGroupId)
     setGroupId(resolvedGroupId)
@@ -1214,7 +1266,7 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
           onAddContainer={openAddContainer}
           onGroupChange={selectGroup}
           onOpenGroupEditor={() => openGroupEditor(selectedGroup)}
-          onOpenSettings={() => { setSettingsOpen(true); void refreshIdentities() }}
+          onOpenSettings={() => { setSettingsOpen(true); void refreshIdentities(); void refreshDownloadSettings(status?.dataDir) }}
           onReturnToBrowser={() => { void invoke('browser_stack_show_active').catch(() => {}) }}
           onSearchChange={setSearch}
         />
@@ -1334,6 +1386,7 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
         <SettingsDialog
           busy={busy}
           doc={doc}
+          downloadSettings={downloadSettings}
           identities={identities}
           open={settingsOpen}
           status={status}
@@ -1343,10 +1396,13 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
           onClose={() => setSettingsOpen(false)}
           onDeleteIdentity={identity => setConfirm({ kind: 'identity', id: identity.spaceId, label: identityDisplayName(identity) })}
           onIdentityEditor={setSpaceEditor}
+          onOpenDownloadDir={() => void openDownloadDir()}
           onPickDataDir={() => void pickDataDir()}
+          onPickDownloadDir={() => void pickDownloadDir()}
           onPickWallpaper={() => void pickWallpaperImage()}
           onPreviewIconLayout={layout => setIconLayoutDraft(normalizeDesktopIconLayout(layout))}
           onRemoveWallpaperPreset={id => void removeDesktopWallpaperPreset(id)}
+          onResetDownloadDir={() => void resetDownloadDir()}
           onRestart={() => void connect()}
           onSaveIconLayout={layout => void saveDesktopIconLayout(layout)}
           onSaveWallpaperPresetView={(id, view) => void saveDesktopWallpaperPresetView(id, view)}

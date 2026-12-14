@@ -1,6 +1,7 @@
 use tauri::{Emitter, Manager};
 
 use crate::browser_data::BrowserDataDir;
+use crate::browser_downloads::{self, BrowserDownloadSettings, BrowserDownloadsPayload, NewWindowAction};
 use crate::browser_stack::{
     self, active_content_window, apply_bottom_rounded_corners, apply_fullscreen_bounds,
     apply_top_rounded_corners, bar_window, browser_stack_apply_fullscreen, browser_stack_close,
@@ -192,10 +193,22 @@ fn resolve_new_page_bounds(
 /// 浏览窗口的数据空间：空标识 = 默认共享空间（会话固定目录）；非空 = 对应身份空间。
 fn apply_browser_space<'a>(
     app: &tauri::AppHandle,
-    builder: tauri::WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle>,
+    mut builder: tauri::WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle>,
     space_id: &str,
 ) -> Result<tauri::WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle>, String> {
     if space_id.is_empty() {
+        // 默认空间与主窗口共享同一 WebView2 用户数据目录，须沿用主窗口的额外浏览器参数
+        // （如开发态远程调试参数），避免同目录环境参数不一致触发 WebView2 状态冲突。
+        if let Some(args) = app
+            .config()
+            .app
+            .windows
+            .iter()
+            .find(|w| w.label == "main")
+            .and_then(|w| w.additional_browser_args.as_deref())
+        {
+            builder = builder.additional_browser_args(args);
+        }
         return Ok(match app.state::<BrowserDataDir>().path() {
             Some(dir) => builder.data_directory(dir.to_path_buf()),
             None => builder,
@@ -242,15 +255,22 @@ fn create_page_window(
     let builder = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::External(url))
         .title("webview")
         .initialization_script(video_script)
-        .on_new_window(move |url, _features| {
-            if is_http_url(url.as_str()) {
-                if let Some(w) = app_content_events.get_webview_window(&content_label) {
-                    let _ = w.navigate(url);
-                }
-            } else {
-                let _ = open::that(url.as_str());
+        .on_permission_request(|_, kind| match kind {
+            tauri::webview::PermissionKind::AutomaticDownloads => {
+                tauri::webview::PermissionResponse::Allow
             }
-            tauri::webview::NewWindowResponse::Deny
+            _ => tauri::webview::PermissionResponse::Default,
+        })
+        .on_new_window(move |url, features| {
+            if browser_downloads::parse_new_window_action(&url) == NewWindowAction::BlankPopupHelper
+            {
+                return browser_downloads::spawn_blank_popup_helper(
+                    &app_content_events,
+                    &content_label,
+                    features,
+                );
+            }
+            browser_downloads::route_non_helper_new_window(&app_content_events, &content_label, url)
         })
         .inner_size(
             DEFAULT_STACK_WIDTH as f64,
@@ -265,9 +285,19 @@ fn create_page_window(
         .always_on_top(true)
         .skip_taskbar(true)
         .visible(false);
-    apply_browser_space(app, builder, space_id)?
+    #[cfg(not(windows))]
+    let builder = {
+        let app_download = app.clone();
+        let download_label = label.to_string();
+        builder.on_download(move |_webview, event| {
+            browser_downloads::handle_download_event(&app_download, &download_label, false, event)
+        })
+    };
+    let window = apply_browser_space(app, builder, space_id)?
         .build()
-        .map_err(|e| format!("创建浏览窗口失败: {e}"))
+        .map_err(|e| format!("创建浏览窗口失败: {e}"))?;
+    browser_downloads::attach_window_download_handler(app, &window, label, false);
+    Ok(window)
 }
 
 #[tauri::command]
@@ -533,4 +563,112 @@ pub(crate) fn browser_video_toggle_preset(
 #[tauri::command]
 pub(crate) fn window_start_dragging(window: tauri::WebviewWindow) -> Result<(), String> {
     window.start_dragging().map_err(|e| format!("拖拽失败: {e}"))
+}
+
+// ── 浏览器下载命令 ───────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub(crate) fn get_browser_download_settings(
+    app: tauri::AppHandle,
+) -> Result<BrowserDownloadSettings, String> {
+    browser_downloads::load_settings(&app)
+}
+
+#[tauri::command]
+pub(crate) fn pick_browser_download_dir(
+    app: tauri::AppHandle,
+) -> Result<Option<BrowserDownloadSettings>, String> {
+    let Some(path) = crate::native_dialog::run_file_dialog(&app, |dialog| {
+        dialog.set_title("选择浏览器下载目录").pick_folder()
+    })?
+    else {
+        return Ok(None);
+    };
+    browser_downloads::set_custom_download_dir(&app, &path).map(Some)
+}
+
+#[tauri::command]
+pub(crate) fn reset_browser_download_dir(
+    app: tauri::AppHandle,
+) -> Result<BrowserDownloadSettings, String> {
+    browser_downloads::reset_download_dir(&app)
+}
+
+#[tauri::command]
+pub(crate) fn open_browser_download_dir(app: tauri::AppHandle) -> Result<(), String> {
+    browser_downloads::open_download_dir(&app)
+}
+
+#[tauri::command]
+pub(crate) fn browser_downloads_list(
+    app: tauri::AppHandle,
+) -> Result<BrowserDownloadsPayload, String> {
+    browser_downloads::list_downloads(&app)
+}
+
+#[tauri::command]
+pub(crate) fn browser_download_open_file(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let id = id.trim();
+    if id.is_empty() {
+        return Err("下载记录 id 不能为空".to_string());
+    }
+    browser_downloads::open_download_file(&app, id)
+}
+
+#[tauri::command]
+pub(crate) fn browser_download_reveal_file(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<(), String> {
+    let id = id.trim();
+    if id.is_empty() {
+        return Err("下载记录 id 不能为空".to_string());
+    }
+    browser_downloads::reveal_download_file(&app, id)
+}
+
+#[tauri::command]
+pub(crate) fn browser_download_remove(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<BrowserDownloadsPayload, String> {
+    let id = id.trim();
+    if id.is_empty() {
+        return Err("下载记录 id 不能为空".to_string());
+    }
+    browser_downloads::remove_download_record(&app, id)
+}
+
+#[tauri::command]
+pub(crate) fn browser_download_pause(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let id = id.trim();
+    if id.is_empty() {
+        return Err("下载记录 id 不能为空".to_string());
+    }
+    browser_downloads::pause_download(&app, id)
+}
+
+#[tauri::command]
+pub(crate) fn browser_download_resume(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let id = id.trim();
+    if id.is_empty() {
+        return Err("下载记录 id 不能为空".to_string());
+    }
+    browser_downloads::resume_download(&app, id)
+}
+
+#[tauri::command]
+pub(crate) fn browser_download_cancel(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let id = id.trim();
+    if id.is_empty() {
+        return Err("下载记录 id 不能为空".to_string());
+    }
+    browser_downloads::cancel_download(&app, id)
+}
+
+#[tauri::command]
+pub(crate) fn browser_downloads_clear(
+    app: tauri::AppHandle,
+) -> Result<BrowserDownloadsPayload, String> {
+    browser_downloads::clear_download_records(&app)
 }

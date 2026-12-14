@@ -50,9 +50,10 @@ body.browser-bar-shell {
   flex: 0 0 40px;
   height: 40px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  padding: 0 6px;
+  gap: 6px;
+  padding: 0 8px;
   background: #ffffff;
   border-radius: 16px 16px 0 0;
 }
@@ -74,9 +75,11 @@ body.browser-bar-shell {
   justify-self: end;
 }
 
-/* 主页长按钮：与左侧功能键组（后退 / 前进 / 倍速）留出一段间隔 */
-.browser-bar-home-btn {
-  margin-right: 10px;
+/* 主页按钮：自适应紧凑宽度，与左侧功能键组（后退 / 前进 / 倍速）留出间隔 */
+.browser-bar-switcher-btn.browser-bar-home-btn {
+  width: auto;
+  padding: 0 10px;
+  margin-right: 6px;
   flex: 0 0 auto;
 }
 
@@ -126,7 +129,8 @@ body.browser-bar-shell {
   align-items: center;
   gap: 2px;
   height: 40px;
-  max-width: min(48vw, 420px);
+  min-width: 0;
+  max-width: 100%;
   -webkit-app-region: no-drag;
 }
 
@@ -134,7 +138,8 @@ body.browser-bar-shell {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  width: 240px;
+  width: clamp(96px, 24vw, 220px);
+  min-width: 0;
   max-width: 100%;
   height: 28px;
   padding: 0 8px;
@@ -308,4 +313,354 @@ body.browser-bar-shell {
   color: #6b7280;
   font-size: 10px;
   line-height: 1.1;
+}
+
+/* 右侧宽矩形下载按钮与下载下拉面板（无线条、靠色层与留白分区） */
+.browser-bar-download-btn {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 84px;
+  height: 28px;
+  margin-right: 8px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 8px;
+  color: #172033;
+  background: rgba(23, 32, 51, 0.06);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.browser-bar-download-btn:hover,
+.browser-bar-download-btn:focus-visible {
+  outline: none;
+  background: rgba(23, 32, 51, 0.11);
+}
+
+.browser-bar-download-btn:focus-visible {
+  box-shadow: 0 0 0 2px rgba(25, 118, 210, 0.28);
+}
+
+.browser-bar-download-btn-active {
+  color: #1976d2;
+  background: rgba(25, 118, 210, 0.12);
+}
+
+.browser-bar-download-btn-active:hover,
+.browser-bar-download-btn-active:focus-visible {
+  background: rgba(25, 118, 210, 0.18);
+}
+
+.browser-bar-download-btn-label {
+  white-space: nowrap;
+}
+
+.browser-bar-download-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #1976d2;
+  flex: 0 0 auto;
+}
+
+.browser-bar-download-btn-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(25, 118, 210, 0.14);
+  pointer-events: none;
+}
+
+.browser-bar-download-btn-progress-fill {
+  display: block;
+  height: 100%;
+  background: #1976d2;
+  transition: width 140ms linear;
+}
+
+.browser-bar-download-panel {
+  position: relative;
+  z-index: 6;
+  flex: 1 1 auto;
+  align-self: flex-end;
+  width: min(460px, calc(100% - 24px));
+  margin-right: 10px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  background: #ffffff;
+  border-radius: 0 0 14px 14px;
+  -webkit-app-region: no-drag;
+}
+
+.browser-bar-download-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px;
+  flex: 0 0 auto;
+}
+
+.browser-bar-download-title {
+  color: #172033;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.browser-bar-download-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.browser-bar-download-header-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  color: #374151;
+  background: rgba(23, 32, 51, 0.05);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.browser-bar-download-header-btn:hover:not(:disabled),
+.browser-bar-download-header-btn:focus-visible:not(:disabled) {
+  outline: none;
+  background: rgba(23, 32, 51, 0.1);
+}
+
+.browser-bar-download-header-btn:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.browser-bar-download-notice {
+  flex: 0 0 auto;
+  padding: 6px 8px;
+  border-radius: 8px;
+  color: #b91c1c;
+  background: rgba(220, 38, 38, 0.08);
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.browser-bar-download-empty {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 14px 12px;
+  border-radius: 10px;
+  background: rgba(23, 32, 51, 0.03);
+  text-align: center;
+}
+
+.browser-bar-download-empty-title {
+  color: #374151;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.browser-bar-download-empty-sub {
+  color: #6b7280;
+  font-size: 11px;
+}
+
+.browser-bar-download-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.browser-bar-download-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 50px;
+  padding: 7px 8px 7px 10px;
+  border-radius: 10px;
+  background: rgba(23, 32, 51, 0.035);
+}
+
+.browser-bar-download-item:hover {
+  background: rgba(23, 32, 51, 0.065);
+}
+
+.browser-bar-download-item-deleted {
+  background: rgba(23, 32, 51, 0.02);
+}
+
+.browser-bar-download-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.browser-bar-download-name {
+  color: #172033;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.browser-bar-download-name-deleted {
+  color: #8c95a3;
+  font-weight: 500;
+  text-decoration: line-through;
+}
+
+.browser-bar-download-progress-track {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(25, 118, 210, 0.14);
+}
+
+.browser-bar-download-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #1976d2;
+  transition: width 140ms linear;
+}
+
+.browser-bar-download-progress-indeterminate {
+  width: 38%;
+  animation: browser-download-slide 1.15s ease-in-out infinite;
+}
+
+.browser-bar-download-progress-paused {
+  background: #9ca3af;
+}
+
+@keyframes browser-download-slide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(280%); }
+}
+
+.browser-bar-download-meta {
+  color: #6b7280;
+  font-size: 11px;
+  line-height: 1.2;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.browser-bar-download-meta-deleted {
+  color: #8c95a3;
+}
+
+.browser-bar-download-meta-warn {
+  color: #b45309;
+}
+
+.browser-bar-download-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+.browser-bar-download-action {
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  color: #1f2937;
+  background: rgba(23, 32, 51, 0.07);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.browser-bar-download-action:hover:not(:disabled),
+.browser-bar-download-action:focus-visible:not(:disabled) {
+  outline: none;
+  background: rgba(23, 32, 51, 0.13);
+}
+
+.browser-bar-download-action-primary {
+  color: #1976d2;
+  background: rgba(25, 118, 210, 0.12);
+}
+
+.browser-bar-download-action-primary:hover:not(:disabled),
+.browser-bar-download-action-primary:focus-visible:not(:disabled) {
+  background: rgba(25, 118, 210, 0.2);
+}
+
+.browser-bar-download-action-danger {
+  color: #b91c1c;
+  background: rgba(220, 38, 38, 0.1);
+}
+
+.browser-bar-download-action-danger:hover:not(:disabled),
+.browser-bar-download-action-danger:focus-visible:not(:disabled) {
+  background: rgba(220, 38, 38, 0.18);
+}
+
+.browser-bar-download-action:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.browser-bar-download-remove {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  color: #6b7280;
+  background: transparent;
+  cursor: pointer;
+}
+
+.browser-bar-download-remove:hover:not(:disabled),
+.browser-bar-download-remove:focus-visible:not(:disabled) {
+  outline: none;
+  color: #172033;
+  background: rgba(23, 32, 51, 0.08);
+}
+
+.browser-bar-download-remove:disabled {
+  cursor: default;
+  opacity: 0.35;
 }
