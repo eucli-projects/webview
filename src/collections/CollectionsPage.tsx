@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event'
 import { Box } from '@mui/material'
 import { BROWSER_PAGES_UPDATED_EVENT, type BrowserPagesPayload } from '../browserPages'
 import type { BrowserDownloadSettings } from '../browserDownloads'
+import { emptyWebviewSettings, type WebviewSettings } from '../webviewSettings'
 import { URL_CATEGORY } from './categoryRegistry'
 import { parseClipboardTextTarget } from './clipboardTextTarget'
 import { clipboardImageDataUrlFromClipboard, clipboardImageDataUrlFromPasteEvent } from './clipboardImage'
@@ -30,6 +31,8 @@ import {
   resetBrowserDownloadDir,
   resolveBrowserDownloadSettings,
   resolveDataDirStatus,
+  resolveWebviewSettings,
+  saveWebviewSettings,
 } from './collectionsClient'
 import { isTauriRuntime } from '../tauriRuntime'
 import { iconAppearanceCandidateFromWebIcon, importedIconCandidateId, upsertIconCandidate, upsertIconCandidates } from './iconAppearanceModel'
@@ -99,6 +102,7 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
   const [browserPageCount, setBrowserPageCount] = React.useState(0)
   const [status, setStatus] = React.useState<DataDirStatus | null>(null)
   const [downloadSettings, setDownloadSettings] = React.useState<BrowserDownloadSettings | null>(null)
+  const [webviewSettings, setWebviewSettings] = React.useState<WebviewSettings>(emptyWebviewSettings)
   const [client, setClient] = React.useState<DirectClient | null>(null)
   const [doc, setDoc] = React.useState<WorkspaceView>(DEFAULT_WORKSPACE_VIEW)
   const [phase, setPhase] = React.useState<Phase>('starting')
@@ -159,7 +163,11 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
   const refreshStatus = React.useCallback(async () => {
     const next = await resolveDataDirStatus().catch(() => null)
     setStatus(next)
-    await refreshDownloadSettings(next?.dataDir)
+    const [, nextWebview] = await Promise.all([
+      refreshDownloadSettings(next?.dataDir),
+      resolveWebviewSettings().catch(() => emptyWebviewSettings()),
+    ])
+    setWebviewSettings(nextWebview)
     return next
   }, [refreshDownloadSettings])
 
@@ -1219,6 +1227,12 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
     }
   }
 
+  async function saveVideoSpeedSettings(nextSettings: WebviewSettings): Promise<WebviewSettings> {
+    const saved = await saveWebviewSettings(nextSettings)
+    setWebviewSettings(saved)
+    return saved
+  }
+
   function selectGroup(nextGroupId: string) {
     const resolvedGroupId = resolveGroupSelection(doc, nextGroupId)
     setGroupId(resolvedGroupId)
@@ -1390,6 +1404,7 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
           identities={identities}
           open={settingsOpen}
           status={status}
+          webviewSettings={webviewSettings}
           iconLayout={visibleIconLayout}
           assetUrl={client?.assetUrl}
           onClearWallpaper={() => void saveDesktopWallpaper(null)}
@@ -1406,6 +1421,7 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
           onRestart={() => void connect()}
           onSaveIconLayout={layout => void saveDesktopIconLayout(layout)}
           onSaveWallpaperPresetView={(id, view) => void saveDesktopWallpaperPresetView(id, view)}
+          onSaveWebviewSettings={saveVideoSpeedSettings}
           onSelectWallpaperPreset={id => void selectDesktopWallpaperPreset(id)}
         />
 

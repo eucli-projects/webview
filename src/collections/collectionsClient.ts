@@ -2,6 +2,12 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import { dataDirAssetUrl } from '../assetUrl'
 import type { BrowserDownloadSettings } from '../browserDownloads'
 import { isTauriRuntime } from '../tauriRuntime'
+import {
+  emptyWebviewSettings,
+  normalizeWebviewSettings,
+  validateWebviewSettings,
+  type WebviewSettings,
+} from '../webviewSettings'
 import type { DataDirStatus, DirectClient, RequestOptions } from './types'
 
 type ProgressFrame = { event?: string; payload?: unknown }
@@ -97,6 +103,26 @@ export async function openBrowserDownloadDir(): Promise<void> {
     throw new Error('开发浏览器预览模式不支持打开系统文件夹')
   }
   await invoke('open_browser_download_dir')
+}
+
+export async function resolveWebviewSettings(): Promise<WebviewSettings> {
+  if (isDevBrowserRuntime()) {
+    return emptyWebviewSettings()
+  }
+  const raw = await invoke<WebviewSettings>('get_webview_settings')
+  return normalizeWebviewSettings(raw)
+}
+
+export async function saveWebviewSettings(settings: WebviewSettings): Promise<WebviewSettings> {
+  const checked = validateWebviewSettings(settings)
+  if (!checked.ok) {
+    throw new Error(checked.error)
+  }
+  if (isDevBrowserRuntime()) {
+    return checked.settings
+  }
+  const saved = await invoke<WebviewSettings>('set_webview_settings', { settings: checked.settings })
+  return normalizeWebviewSettings(saved)
 }
 
 async function requestDevCollections<T>(method: string, params?: unknown): Promise<T> {
