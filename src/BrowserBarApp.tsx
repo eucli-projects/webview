@@ -1,7 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core'
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable'
+import { CSS } from '@dnd-kit/utilities'
 import { dataDirAssetUrl } from './assetUrl'
 import {
   BROWSER_DOWNLOADS_UPDATED_EVENT,
@@ -24,6 +40,8 @@ import {
 } from './browserDownloads'
 import {
   BROWSER_PAGES_UPDATED_EVENT,
+  adjacentBrowserPageLabel,
+  reorderBrowserPages,
   type BrowserPageIcon,
   type BrowserPageInfo,
   type BrowserPagesPayload,
@@ -73,6 +91,8 @@ const ICON_PATH = {
   home: 'M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z',
   download: 'M5 20h14v-2H5v2zm7-16v8.17l2.59-2.58L16 11l-4 4-4-4 1.41-1.41L11 12.17V4h1z',
   folder: 'M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z',
+  dragHandle:
+    'M9 5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM9 10.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM9 16a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z',
   globe:
     'M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zm6.93 6h-2.95c-.32-1.25-.78-2.45-1.38-3.56 1.84.63 3.37 1.91 4.33 3.56zM12 4.04c.83 1.2 1.48 2.53 1.91 3.96h-3.82c.43-1.43 1.08-2.76 1.91-3.96zM4.26 14C4.1 13.36 4 12.69 4 12s.1-1.36.26-2h3.38c-.08.66-.14 1.32-.14 2 0 .68.06 1.34.14 2H4.26zm.82 2h2.95c.32 1.25.78 2.45 1.38 3.56-1.84-.63-3.37-1.9-4.33-3.56zm2.95-8H5.08c.96-1.66 2.49-2.93 4.33-3.56C8.81 5.55 8.35 6.75 8.03 8zM12 19.96c-.83-1.2-1.48-2.53-1.91-3.96h3.82c-.43 1.43-1.08 2.76-1.91 3.96zM14.34 14H9.66c-.09-.66-.16-1.32-.16-2 0-.68.07-1.35.16-2h4.68c.09.65.16 1.32.16 2 0 .68-.07 1.34-.16 2zm.25 5.56c.6-1.11 1.06-2.31 1.38-3.56h2.95c-.96 1.65-2.49 2.93-4.33 3.56zM16.36 14c.08-.66.14-1.32.14-2 0-.68-.06-1.34-.14-2h3.38c.16.64.26 1.31.26 2s-.1 1.36-.26 2h-3.38z',
 } as const
@@ -89,6 +109,82 @@ function PageMark({ icon, dataDir }: { icon?: BrowserPageIcon | null; dataDir: s
     <span className="browser-bar-page-icon browser-bar-page-icon-fallback">
       <Icon d={ICON_PATH.globe} size={14} />
     </span>
+  )
+}
+
+function SortablePageRow(props: {
+  page: BrowserPageInfo
+  active: boolean
+  draggable: boolean
+  dataDir: string | null
+  onPointerStart: () => void
+  onActivate: (label: string) => void
+  onClose: (label: string, event: ReactMouseEvent) => void
+}) {
+  const { page, active, draggable, dataDir, onPointerStart, onActivate, onClose } = props
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: page.label, disabled: !draggable })
+
+  // 下拉面板仅支持纵向排序，锁定水平位移避免左右晃动或溢出。
+  const verticalTransform = transform ? { ...transform, x: 0 } : null
+  const style = useMemo<CSSProperties>(
+    () => ({
+      transform: CSS.Transform.toString(verticalTransform),
+      transition,
+      zIndex: isDragging ? 3 : undefined,
+    }),
+    [isDragging, transition, verticalTransform],
+  )
+
+  return (
+    <div
+      ref={setNodeRef}
+      role="none"
+      style={style}
+      className={`browser-bar-page-item${active ? ' browser-bar-page-item-active' : ''}${draggable ? ' browser-bar-page-item-draggable' : ''}${isDragging ? ' browser-bar-page-item-dragging' : ''}`}
+    >
+      <button
+        ref={setActivatorNodeRef}
+        type="button"
+        className="browser-bar-page-main"
+        title={draggable ? `${page.name}（拖动可调整顺序）` : page.name}
+        {...(draggable ? attributes : {})}
+        {...(draggable ? listeners : {})}
+        role="menuitem"
+        onPointerDown={event => {
+          onPointerStart()
+          if (draggable) {
+            listeners?.onPointerDown?.(event)
+          }
+        }}
+        onClick={() => onActivate(page.label)}
+      >
+        {draggable ? (
+          <span className="browser-bar-page-drag-grip" aria-hidden="true">
+            <Icon d={ICON_PATH.dragHandle} size={13} />
+          </span>
+        ) : null}
+        <PageMark icon={page.icon} dataDir={dataDir} />
+        <span className="browser-bar-page-name">{page.name}</span>
+      </button>
+      <button
+        type="button"
+        className="browser-bar-page-close"
+        aria-label={`关闭 ${page.name}`}
+        title="关闭页面"
+        onPointerDown={event => event.stopPropagation()}
+        onClick={event => onClose(page.label, event)}
+      >
+        <Icon d={ICON_PATH.close} size={14} />
+      </button>
+    </div>
   )
 }
 
@@ -115,7 +211,12 @@ export default function BrowserBarApp() {
   const pageRateRestoredRef = useRef(false)
   const switcherButtonRef = useRef<HTMLButtonElement | null>(null)
   const downloadButtonRef = useRef<HTMLButtonElement | null>(null)
+  const suppressActivateClickRef = useRef(false)
   const toggleRef = useRef<{ activeKey: string | null; prevRate: number | null }>({ activeKey: null, prevRate: null })
+  const pageSortSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  )
   const pageMenuOpen = activePanel === 'pages'
   const downloadMenuOpen = activePanel === 'downloads'
   activePanelRef.current = activePanel
@@ -542,10 +643,32 @@ export default function BrowserBarApp() {
 
   const activatePage = useCallback(
     (label: string) => {
+      if (suppressActivateClickRef.current) {
+        suppressActivateClickRef.current = false
+        return
+      }
       setActivePanel('none')
       void invoke('browser_stack_activate_page', { label }).catch(refreshPages)
     },
     [refreshPages],
+  )
+
+  const handlePageDragStart = useCallback(() => {
+    suppressActivateClickRef.current = true
+  }, [])
+
+  const handlePageDragEnd = useCallback(
+    (event: DragEndEvent) => {
+      const activeId = String(event.active.id || '').trim()
+      const overId = String(event.over?.id || '').trim()
+      const nextPages = reorderBrowserPages(pages, activeId, overId)
+      if (!nextPages) return
+      setPages(nextPages)
+      void invoke('browser_stack_reorder_pages', {
+        labels: nextPages.map(page => page.label),
+      }).catch(refreshPages)
+    },
+    [pages, refreshPages],
   )
 
   const closePage = useCallback(
@@ -558,16 +681,15 @@ export default function BrowserBarApp() {
 
   const switchPage = useCallback(
     (delta: number) => {
-      if (pages.length < 2) return
-      const index = pages.findIndex(page => page.label === activeLabel)
-      if (index < 0) return
-      const next = pages[(index + delta + pages.length) % pages.length]
-      if (!next) return
+      const nextLabel = adjacentBrowserPageLabel(pages, activeLabel, delta)
+      if (!nextLabel) return
       setActivePanel('none')
-      void invoke('browser_stack_activate_page', { label: next.label }).catch(refreshPages)
+      void invoke('browser_stack_activate_page', { label: nextLabel }).catch(refreshPages)
     },
     [activeLabel, pages, refreshPages],
   )
+
+  const pageLabels = useMemo(() => pages.map(page => page.label), [pages])
 
   const aggregateDownloadPercent = useMemo(
     () => computeAggregateProgress(downloads),
@@ -764,27 +886,29 @@ export default function BrowserBarApp() {
 
       {pageMenuOpen ? (
         <div className="browser-bar-page-panel" role="menu" aria-label="打开的页面" onPointerDown={e => e.stopPropagation()}>
-          {pages.map(page => (
-            <div
-              key={page.label}
-              role="none"
-              className={`browser-bar-page-item${page.label === activeLabel ? ' browser-bar-page-item-active' : ''}`}
-            >
-              <button type="button" className="browser-bar-page-main" role="menuitem" title={page.name} onClick={() => activatePage(page.label)}>
-                <PageMark icon={page.icon} dataDir={dataDir} />
-                <span className="browser-bar-page-name">{page.name}</span>
-              </button>
-              <button
-                type="button"
-                className="browser-bar-page-close"
-                aria-label={`关闭 ${page.name}`}
-                title="关闭页面"
-                onClick={event => closePage(page.label, event)}
-              >
-                <Icon d={ICON_PATH.close} size={14} />
-              </button>
-            </div>
-          ))}
+          <DndContext
+            sensors={pageSortSensors}
+            collisionDetection={closestCenter}
+            onDragStart={handlePageDragStart}
+            onDragEnd={handlePageDragEnd}
+          >
+            <SortableContext items={pageLabels} strategy={verticalListSortingStrategy}>
+              {pages.map(page => (
+                <SortablePageRow
+                  key={page.label}
+                  page={page}
+                  active={page.label === activeLabel}
+                  draggable={pages.length > 1}
+                  dataDir={dataDir}
+                  onPointerStart={() => {
+                    suppressActivateClickRef.current = false
+                  }}
+                  onActivate={activatePage}
+                  onClose={closePage}
+                />
+              ))}
+            </SortableContext>
+          </DndContext>
         </div>
       ) : null}
 
