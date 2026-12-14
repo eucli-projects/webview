@@ -536,9 +536,7 @@ fn write_records_file(path: &Path, records: &[DownloadRecord]) -> Result<(), Str
     };
     let payload = serde_json::to_string_pretty(&doc)
         .map_err(|e| format!("序列化下载记录失败: {e}"))?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, format!("{payload}\n"))
-        .and_then(|()| std::fs::rename(&tmp, path))
+    crate::util::write_file_atomic(path, format!("{payload}\n").as_bytes())
         .map_err(|e| format!("写入下载记录失败: {e}"))
 }
 

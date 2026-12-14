@@ -14,6 +14,8 @@ mod data_dir;
 mod fw_window;
 mod launch_config;
 mod native_dialog;
+#[cfg(test)]
+mod persistence_contracts;
 mod shutdown;
 mod single_instance;
 mod standalone_tray;
@@ -77,6 +79,8 @@ async fn pick_data_dir(
         return Err(error);
     }
     browser_downloads::emit_all_updates(&app);
+    browser_stack::hydrate_pinned_from_config(&app);
+    browser_commands::broadcast_webview_settings(&app);
     Ok(Some(data_dir::data_dir_status(&app, None)?))
 }
 
@@ -112,7 +116,7 @@ fn hide_to_tray(
     state: tauri::State<'_, Arc<FwWindowState>>,
 ) -> Result<(), String> {
     let window = native_dialog::main_window(&app)?;
-    fw_window::hide_to_tray(&window, &state).map_err(|e| format!("隐藏窗口失败: {e}"))
+    fw_window::hide_to_tray(&app, &window, &state).map_err(|e| format!("隐藏窗口失败: {e}"))
 }
 
 fn desktop_identifier() -> &'static str {
@@ -217,6 +221,7 @@ fn main() {
             let browser_data_dir = browser_data::prepare(app.handle());
             let main_data_dir = browser_data_dir.path().map(std::path::Path::to_path_buf);
             app.manage(browser_data_dir);
+            browser_stack::hydrate_pinned_from_config(app.handle());
             fw_window::create_main_window(app.handle(), main_data_dir.as_deref())?;
 
             let window = app
@@ -239,7 +244,11 @@ fn main() {
                     if standalone_launch && !take_shutdown_requested(&window_state_for_close) {
                         api.prevent_close();
                         if let Some(window) = app_handle_for_close.get_webview_window("main") {
-                            let _ = fw_window::hide_to_tray(&window, &window_state_for_close);
+                            let _ = fw_window::hide_to_tray(
+                                &app_handle_for_close,
+                                &window,
+                                &window_state_for_close,
+                            );
                         }
                     } else {
                         api.prevent_close();
@@ -248,8 +257,8 @@ fn main() {
                 }
             });
 
-            install_window_policy(&window, &fw_args, window_state_setup.clone());
-            apply_fw_args(&window, &fw_args, &window_state_setup);
+            install_window_policy(app.handle().clone(), &window, &fw_args, window_state_setup.clone());
+            apply_fw_args(app.handle(), &window, &fw_args, &window_state_setup);
             start_control_server(
                 app.handle().clone(),
                 window_state_setup.clone(),

@@ -6,7 +6,7 @@ use crate::browser_stack::{
     self, active_content_window, apply_bottom_rounded_corners, apply_fullscreen_bounds,
     apply_top_rounded_corners, bar_window, browser_stack_apply_fullscreen, browser_stack_close,
     browser_stack_hide, browser_stack_is_pinned, browser_stack_restore_or_center_bar,
-    browser_stack_set_always_on_top, browser_stack_set_suppress_hide, browser_stack_show,
+    browser_stack_set_pinned, browser_stack_set_suppress_hide, browser_stack_show,
     content_windows, current_stack_bounds, emit_pages_updated, load_browser_window_bounds_from_config,
     next_page_label, register_page, reset_bar_panel, restore_browser_stack_bounds_or_center,
     set_active_page, BrowserPage, BrowserPageIcon, BrowserPagesPayload, BrowserWindowState,
@@ -251,10 +251,24 @@ fn create_page_window(
     space_id: &str,
 ) -> Result<tauri::WebviewWindow, String> {
     let app_content_events = app.clone();
+    let app_page_load = app.clone();
     let content_label = label.to_string();
+    let page_load_label = label.to_string();
     let builder = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::External(url))
         .title("webview")
         .initialization_script(video_script)
+        .on_page_load(move |window, payload| {
+            if payload.event() != tauri::webview::PageLoadEvent::Finished {
+                return;
+            }
+            let latest = webview_settings::load(&app_page_load);
+            let page_rate = browser_stack::page_rate_for_label(&app_page_load, &page_load_label);
+            if let Ok(script) =
+                webview_settings::browser_video_sync_config_script(&latest.video, page_rate)
+            {
+                let _ = window.eval(&script);
+            }
+        })
         .on_permission_request(|_, kind| match kind {
             tauri::webview::PermissionKind::AutomaticDownloads => {
                 tauri::webview::PermissionResponse::Allow
@@ -420,48 +434,38 @@ pub(crate) async fn browser_stack_get_pinned(app: tauri::AppHandle) -> Result<bo
 
 #[tauri::command]
 pub(crate) async fn browser_stack_toggle_pinned(app: tauri::AppHandle) -> Result<bool, String> {
-    let state = app.state::<BrowserWindowState>();
-    let next = {
-        let mut g = state
-            .pinned
-            .lock()
-            .map_err(|_| "浏览窗口状态锁定失败".to_string())?;
-        *g = !*g;
-        *g
-    };
-    if next {
-        browser_stack_set_always_on_top(&app, true);
-    }
-    Ok(next)
+    let next = !browser_stack_is_pinned(&app);
+    browser_stack_set_pinned(&app, next)
 }
 
 // ── 视频倍速命令 ─────────────────────────────────────────────────────────────
 
-#[tauri::command]
-pub(crate) fn get_webview_settings(app: tauri::AppHandle) -> WebviewSettings {
-    webview_settings::load(&app)
+pub(crate) fn broadcast_webview_settings(app: &tauri::AppHandle) {
+    let latest = webview_settings::load(app);
+    sync_webview_settings_to_windows(app, &latest);
 }
 
-#[tauri::command]
-pub(crate) fn set_webview_settings(
-    app: tauri::AppHandle,
-    settings: WebviewSettings,
-) -> Result<WebviewSettings, String> {
-    let next = webview_settings::save(&app, settings)?;
-
-    if let Ok(script) = webview_settings::browser_video_injection_script(&next.video) {
-        for w in content_windows(&app) {
-            let _ = w.eval(&script);
+fn sync_webview_settings_to_windows(app: &tauri::AppHandle, next: &WebviewSettings) {
+    let pages = browser_stack::pages_payload(app).pages;
+    if pages.is_empty() {
+        if let Ok(script) = webview_settings::browser_video_sync_config_script(&next.video, None) {
+            for w in content_windows(app) {
+                let _ = w.eval(&script);
+            }
         }
-    }
-
-    // 记录即真相：重注入会把页面速率重置为新默认值，这里按各页记录恢复（并按新上限夹取）。
-    for page in browser_stack::pages_payload(&app).pages {
-        let rate = webview_settings::clamp_video_rate(page.rate, next.video.max_rate);
-        if let Some(w) = app.get_webview_window(&page.label) {
-            let _ = w.eval(video_rate_apply_script(rate));
+    } else {
+        // 记录即真相：按各页已调速率夹取到新上限后同步最新快捷键与配置。
+        for page in pages {
+            let rate = webview_settings::clamp_video_rate(page.rate, next.video.max_rate);
+            if let Some(w) = app.get_webview_window(&page.label) {
+                if let Ok(script) =
+                    webview_settings::browser_video_sync_config_script(&next.video, Some(rate))
+                {
+                    let _ = w.eval(&script);
+                }
+            }
+            browser_stack::browser_stack_set_page_rate(app, &page.label, rate);
         }
-        browser_stack::browser_stack_set_page_rate(&app, &page.label, rate);
     }
 
     let _ = app.emit_to(
@@ -474,7 +478,20 @@ pub(crate) fn set_webview_settings(
         WEBVIEW_SETTINGS_UPDATED_EVENT,
         next.clone(),
     );
+}
 
+#[tauri::command]
+pub(crate) fn get_webview_settings(app: tauri::AppHandle) -> WebviewSettings {
+    webview_settings::load(&app)
+}
+
+#[tauri::command]
+pub(crate) fn set_webview_settings(
+    app: tauri::AppHandle,
+    settings: WebviewSettings,
+) -> Result<WebviewSettings, String> {
+    let next = webview_settings::save(&app, settings)?;
+    sync_webview_settings_to_windows(&app, &next);
     Ok(next)
 }
 

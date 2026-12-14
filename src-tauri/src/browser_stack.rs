@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -213,6 +214,16 @@ pub(crate) fn browser_stack_set_active_page_rate(app: &tauri::AppHandle, rate: f
     browser_stack_set_page_rate(app, &label, rate);
 }
 
+/// 查询指定页面当前记录的倍速（用于页面刷新或跳转后恢复速率）。
+pub(crate) fn page_rate_for_label(app: &tauri::AppHandle, label: &str) -> Option<f64> {
+    let state = app.state::<BrowserWindowState>();
+    state
+        .pages
+        .lock()
+        .ok()
+        .and_then(|pages| pages.iter().find(|p| p.label == label).map(|p| p.rate))
+}
+
 pub(crate) fn bar_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
     app.get_webview_window(BROWSER_BAR_WINDOW_LABEL)
 }
@@ -386,6 +397,64 @@ pub(crate) fn browser_stack_set_always_on_top(app: &tauri::AppHandle, enable: bo
 pub(crate) fn browser_stack_is_pinned(app: &tauri::AppHandle) -> bool {
     let state = app.state::<BrowserWindowState>();
     state.pinned.lock().ok().map(|g| *g).unwrap_or(false)
+}
+
+pub(crate) fn load_browser_window_pinned_from_data_dir(data_dir: &Path) -> bool {
+    let path = app_config::app_config_path_for(data_dir);
+    let Ok(map) = app_config::read_config_map_at(&path) else {
+        return false;
+    };
+    map.get(app_config::BROWSER_WINDOW_PINNED_KEY)
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+}
+
+pub(crate) fn save_browser_window_pinned_to_data_dir(
+    data_dir: &Path,
+    pinned: bool,
+) -> Result<(), String> {
+    let path = app_config::app_config_path_for(data_dir);
+    app_config::update_config_map_at(&path, |map| {
+        map.insert(
+            app_config::BROWSER_WINDOW_PINNED_KEY.to_string(),
+            serde_json::Value::Bool(pinned),
+        );
+        Ok(())
+    })
+}
+
+/// 启动或切换数据目录时从持久配置还原图钉置顶偏好。
+pub(crate) fn hydrate_pinned_from_config(app: &tauri::AppHandle) {
+    let pinned = crate::data_dir::resolve_data_dir(app)
+        .map(|dir| load_browser_window_pinned_from_data_dir(&dir))
+        .unwrap_or(false);
+    let state = app.state::<BrowserWindowState>();
+    if let Ok(mut g) = state.pinned.lock() {
+        *g = pinned;
+    }
+    if pinned {
+        browser_stack_set_always_on_top(app, true);
+    }
+}
+
+/// 原子持久化后再更新内存图钉状态，保证磁盘与内存事实一致。
+pub(crate) fn browser_stack_set_pinned(
+    app: &tauri::AppHandle,
+    pinned: bool,
+) -> Result<bool, String> {
+    let data_dir = crate::data_dir::resolve_data_dir(app)?;
+    save_browser_window_pinned_to_data_dir(&data_dir, pinned)?;
+    let state = app.state::<BrowserWindowState>();
+    let mut g = state
+        .pinned
+        .lock()
+        .map_err(|_| "浏览窗口状态锁定失败".to_string())?;
+    *g = pinned;
+    drop(g);
+    if pinned {
+        browser_stack_set_always_on_top(app, true);
+    }
+    Ok(pinned)
 }
 
 pub(crate) fn bar_panel_is_open(app: &tauri::AppHandle) -> bool {
@@ -997,10 +1066,9 @@ pub(crate) fn browser_stack_apply_fullscreen(
 
 // ── 边界持久化 ────────────────────────────────────────────────────────────────
 
-pub(crate) fn load_browser_window_bounds_from_config(
-    app: &tauri::AppHandle,
+fn parse_persisted_window_bounds(
+    map: &serde_json::Map<String, serde_json::Value>,
 ) -> Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)> {
-    let map = app_config::read_app_config_map(app);
     let raw = map.get(app_config::BROWSER_WINDOW_BOUNDS_KEY)?.clone();
     let parsed = serde_json::from_value::<PersistedWindowBounds>(raw).ok()?;
 
@@ -1020,6 +1088,47 @@ pub(crate) fn load_browser_window_bounds_from_config(
     ))
 }
 
+pub(crate) fn load_browser_window_bounds_from_data_dir(
+    data_dir: &Path,
+) -> Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)> {
+    let path = app_config::app_config_path_for(data_dir);
+    let map = app_config::read_config_map_at(&path).ok()?;
+    parse_persisted_window_bounds(&map)
+}
+
+pub(crate) fn save_browser_window_bounds_to_data_dir(
+    data_dir: &Path,
+    pos: tauri::PhysicalPosition<i32>,
+    size: tauri::PhysicalSize<u32>,
+) -> Result<(), String> {
+    if pos.x <= HIDDEN_POSITION_THRESHOLD
+        || pos.y <= HIDDEN_POSITION_THRESHOLD
+        || size.width < MIN_WINDOW_HEIGHT
+        || size.height < MIN_WINDOW_HEIGHT
+    {
+        return Ok(());
+    }
+    let bounds = PersistedWindowBounds {
+        x: pos.x,
+        y: pos.y,
+        width: size.width,
+        height: size.height,
+    };
+    let v = serde_json::to_value(bounds).map_err(|e| format!("序列化浏览窗边界失败: {e}"))?;
+    let path = app_config::app_config_path_for(data_dir);
+    app_config::update_config_map_at(&path, |map| {
+        map.insert(app_config::BROWSER_WINDOW_BOUNDS_KEY.to_string(), v);
+        Ok(())
+    })
+}
+
+pub(crate) fn load_browser_window_bounds_from_config(
+    app: &tauri::AppHandle,
+) -> Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)> {
+    let data_dir = crate::data_dir::resolve_data_dir(app).ok()?;
+    load_browser_window_bounds_from_data_dir(&data_dir)
+}
+
 pub(crate) fn persist_browser_window_bounds(
     app: &tauri::AppHandle,
     state: &BrowserWindowState,
@@ -1028,21 +1137,10 @@ pub(crate) fn persist_browser_window_bounds(
     let Some((pos, size)) = saved else {
         return;
     };
-
-    let bounds = PersistedWindowBounds {
-        x: pos.x,
-        y: pos.y,
-        width: size.width,
-        height: size.height,
-    };
-
-    let Ok(v) = serde_json::to_value(bounds) else {
+    let Ok(data_dir) = crate::data_dir::resolve_data_dir(app) else {
         return;
     };
-    let _ = app_config::update_app_config_map(app, |map| {
-        map.insert(app_config::BROWSER_WINDOW_BOUNDS_KEY.to_string(), v);
-        Ok(())
-    });
+    let _ = save_browser_window_bounds_to_data_dir(&data_dir, pos, size);
 }
 
 pub(crate) fn schedule_persist_browser_window_bounds(app: &tauri::AppHandle) {

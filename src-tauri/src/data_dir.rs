@@ -1,10 +1,17 @@
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
 const CONFIG_FILE: &str = "webview-settings.json";
 const WRITE_TEST_FILE: &str = ".webview-write-test";
+
+fn settings_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,13 +23,13 @@ pub(crate) struct DataDirStatus {
     pub(crate) error: Option<String>,
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ReferenceSettings {
-    data_dir: Option<String>,
+pub(crate) struct ReferenceSettings {
+    pub(crate) data_dir: Option<String>,
     /// 用户切换数据目录后，记录本次会话浏览器数据所在位置；下次启动完成搬迁后清除。
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pending_browser_data_dir: Option<String>,
+    pub(crate) pending_browser_data_dir: Option<String>,
 }
 
 pub(crate) fn default_data_dir() -> Result<PathBuf, String> {
@@ -86,12 +93,8 @@ pub(crate) fn save_data_dir(
     pending_browser_data_dir: Option<&Path>,
 ) -> Result<(), String> {
     ensure_writable_dir(data_dir)?;
-    let settings = ReferenceSettings {
-        data_dir: Some(data_dir.display().to_string()),
-        pending_browser_data_dir: pending_browser_data_dir
-            .map(|path| path.display().to_string()),
-    };
-    write_settings(app, &settings)
+    let config_path = settings_path(app)?;
+    save_reference_settings_at(&config_path, data_dir, pending_browser_data_dir)
 }
 
 pub(crate) fn pending_browser_data_dir(app: &tauri::AppHandle) -> Result<Option<PathBuf>, String> {
@@ -102,12 +105,8 @@ pub(crate) fn pending_browser_data_dir(app: &tauri::AppHandle) -> Result<Option<
 }
 
 pub(crate) fn clear_pending_browser_data_dir(app: &tauri::AppHandle) -> Result<(), String> {
-    let mut settings = load_settings(app)?;
-    if settings.pending_browser_data_dir.is_none() {
-        return Ok(());
-    }
-    settings.pending_browser_data_dir = None;
-    write_settings(app, &settings)
+    let config_path = settings_path(app)?;
+    clear_pending_browser_data_dir_at(&config_path)
 }
 
 pub(crate) fn ensure_writable_dir(path: &Path) -> Result<(), String> {
@@ -120,24 +119,57 @@ pub(crate) fn ensure_writable_dir(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn load_settings(app: &tauri::AppHandle) -> Result<ReferenceSettings, String> {
-    let path = settings_path(app)?;
-    if !path.is_file() {
-        return Ok(ReferenceSettings::default());
+pub(crate) fn load_reference_settings_at(path: &Path) -> Result<ReferenceSettings, String> {
+    let _guard = settings_lock().lock().unwrap_or_else(|e| e.into_inner());
+    load_reference_settings_unlocked(path)
+}
+
+pub(crate) fn save_reference_settings_at(
+    path: &Path,
+    data_dir: &Path,
+    pending_browser_data_dir: Option<&Path>,
+) -> Result<(), String> {
+    let _guard = settings_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let settings = ReferenceSettings {
+        data_dir: Some(data_dir.display().to_string()),
+        pending_browser_data_dir: pending_browser_data_dir
+            .map(|p| p.display().to_string()),
+    };
+    write_reference_settings_unlocked(path, &settings)
+}
+
+pub(crate) fn clear_pending_browser_data_dir_at(path: &Path) -> Result<(), String> {
+    let _guard = settings_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut settings = load_reference_settings_unlocked(path)?;
+    if settings.pending_browser_data_dir.is_none() {
+        return Ok(());
     }
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("读取数据目录配置失败: {e}"))?;
+    settings.pending_browser_data_dir = None;
+    write_reference_settings_unlocked(path, &settings)
+}
+
+fn load_reference_settings_unlocked(path: &Path) -> Result<ReferenceSettings, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(ReferenceSettings::default()),
+        Err(error) => return Err(format!("读取数据目录配置失败: {error}")),
+    };
     serde_json::from_str(&text).map_err(|e| format!("解析数据目录配置失败: {e}"))
 }
 
-fn write_settings(app: &tauri::AppHandle, settings: &ReferenceSettings) -> Result<(), String> {
-    let config_path = settings_path(app)?;
-    if let Some(parent) = config_path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
-    }
+fn write_reference_settings_unlocked(
+    config_path: &Path,
+    settings: &ReferenceSettings,
+) -> Result<(), String> {
     let payload =
         serde_json::to_string_pretty(settings).map_err(|e| format!("序列化配置失败: {e}"))?;
-    std::fs::write(config_path, format!("{payload}\n"))
+    crate::util::write_file_atomic(config_path, format!("{payload}\n").as_bytes())
         .map_err(|e| format!("保存数据目录配置失败: {e}"))
+}
+
+fn load_settings(app: &tauri::AppHandle) -> Result<ReferenceSettings, String> {
+    let path = settings_path(app)?;
+    load_reference_settings_at(&path)
 }
 
 fn settings_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {

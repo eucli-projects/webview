@@ -101,12 +101,8 @@ pub fn save_doc(data_dir: &Path, doc: &mut CollectionsDoc) -> Result<(), String>
         std::fs::create_dir_all(parent).map_err(|e| format!("创建收藏数据目录失败: {e}"))?;
     }
     let payload = serde_json::to_string_pretty(doc).map_err(|e| format!("序列化收藏数据失败: {e}"))?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, format!("{payload}\n")).map_err(|e| format!("写入收藏数据失败: {e}"))?;
-    std::fs::rename(&tmp, &path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("替换收藏数据失败: {e}")
-    })
+    crate::util::write_file_atomic(&path, format!("{payload}\n").as_bytes())
+        .map_err(|e| format!("写入收藏数据失败: {e}"))
 }
 
 #[cfg(test)]

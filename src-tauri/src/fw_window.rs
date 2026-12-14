@@ -4,15 +4,27 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent};
+
+use crate::app_config;
 
 const FOCUS_HIDE_DELAY_MS: u64 = 120;
 const BOUNDS_REPORT_DELAY_MS: u64 = 350;
 const HIDDEN_POSITION_THRESHOLD: i32 = -9000;
 const MIN_WINDOW_WIDTH: u32 = 320;
 const MIN_WINDOW_HEIGHT: u32 = 220;
+const MAX_WINDOW_DIMENSION: u32 = 20000;
 const RUNTIME_COMMAND_EVENT: &str = "fw-app-command";
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedMainWindowBounds {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +58,7 @@ pub(crate) struct FwWindowState {
     initial_action: Mutex<Option<String>>,
     initial_command: Mutex<Option<String>>,
     launch_info: Mutex<Option<FwLaunchInfo>>,
+    standalone_mode: Mutex<bool>,
     bounds_report_seq: AtomicU64,
     requested_shutdown: Mutex<bool>,
 }
@@ -153,7 +166,15 @@ pub(crate) fn create_main_window(
     builder.build().map_err(|e| format!("创建主窗口失败: {e}"))
 }
 
-pub(crate) fn apply_fw_args(window: &WebviewWindow, args: &FwArgs, state: &FwWindowState) {
+pub(crate) fn apply_fw_args(
+    app: &tauri::AppHandle,
+    window: &WebviewWindow,
+    args: &FwArgs,
+    state: &FwWindowState,
+) {
+    if let Ok(mut standalone) = state.standalone_mode.lock() {
+        *standalone = !args.launched;
+    }
     if args.launched {
         let _ = window.set_skip_taskbar(true);
         if args.mode == "default" || args.mode == "top" {
@@ -162,6 +183,11 @@ pub(crate) fn apply_fw_args(window: &WebviewWindow, args: &FwArgs, state: &FwWin
     } else {
         let _ = window.set_skip_taskbar(false);
         let _ = window.set_always_on_top(false);
+    }
+    let has_explicit_bounds =
+        args.x.is_some() || args.y.is_some() || args.width.is_some() || args.height.is_some();
+    if !args.launched && !has_explicit_bounds {
+        restore_persisted_standalone_bounds(app, window, state);
     }
     if let (Some(x), Some(y)) = (args.x, args.y) {
         let _ = window.set_position(PhysicalPosition::new(x, y));
@@ -197,12 +223,14 @@ pub(crate) fn apply_fw_args(window: &WebviewWindow, args: &FwArgs, state: &FwWin
 }
 
 pub(crate) fn install_window_policy(
+    app: tauri::AppHandle,
     window: &WebviewWindow,
     args: &FwArgs,
     state: Arc<FwWindowState>,
 ) {
     let auto_hide_on_blur = args.launched && args.mode == "default";
     let report_bounds = args.launched;
+    let persist_standalone = !args.launched;
     let window_for_event = window.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::Focused(false) => {
@@ -210,21 +238,25 @@ pub(crate) fn install_window_policy(
                 schedule_hide_if_unfocused(window_for_event.clone(), state.clone());
             }
         }
-        WindowEvent::Moved(_) => {
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
             remember_window_bounds_from_window(&window_for_event, &state);
             if report_bounds {
                 schedule_window_bounds_report(window_for_event.clone(), state.clone());
-            }
-        }
-        WindowEvent::Resized(_) => {
-            remember_window_bounds_from_window(&window_for_event, &state);
-            if report_bounds {
-                schedule_window_bounds_report(window_for_event.clone(), state.clone());
+            } else if persist_standalone {
+                schedule_standalone_bounds_persist(
+                    app.clone(),
+                    window_for_event.clone(),
+                    state.clone(),
+                );
             }
         }
         WindowEvent::CloseRequested { .. } => {
             remember_window_bounds_from_window(&window_for_event, &state);
-            report_remembered_window_bounds(&state);
+            if report_bounds {
+                report_remembered_window_bounds(&state);
+            } else if persist_standalone {
+                persist_remembered_standalone_bounds(&app, &state);
+            }
         }
         _ => {}
     });
@@ -344,8 +376,15 @@ pub(crate) fn fw_launch_info(
         .ok_or_else(|| "启动信息尚未就绪".to_string())
 }
 
-pub(crate) fn hide_to_tray(window: &WebviewWindow, state: &FwWindowState) -> tauri::Result<()> {
+pub(crate) fn hide_to_tray(
+    app: &tauri::AppHandle,
+    window: &WebviewWindow,
+    state: &FwWindowState,
+) -> tauri::Result<()> {
     remember_window_bounds_from_window(window, state);
+    if is_standalone_mode(state) {
+        persist_remembered_standalone_bounds(app, state);
+    }
     let _ = window.set_position(PhysicalPosition::new(-10000, -10000));
     window.hide()
 }
@@ -384,9 +423,182 @@ pub(crate) fn take_shutdown_requested(state: &FwWindowState) -> bool {
         .unwrap_or(false)
 }
 
-pub(crate) fn report_current_window_bounds(window: &WebviewWindow, state: &FwWindowState) {
+pub(crate) fn report_current_window_bounds(
+    app: &tauri::AppHandle,
+    window: &WebviewWindow,
+    state: &FwWindowState,
+) {
     remember_window_bounds_from_window(window, state);
-    report_remembered_window_bounds(state);
+    if is_standalone_mode(state) {
+        persist_remembered_standalone_bounds(app, state);
+    } else {
+        report_remembered_window_bounds(state);
+    }
+}
+
+pub(crate) fn load_main_window_bounds_from_data_dir(
+    data_dir: &Path,
+) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
+    let path = app_config::app_config_path_for(data_dir);
+    let map = app_config::read_config_map_at(&path).ok()?;
+    parse_persisted_main_window_bounds(&map)
+}
+
+pub(crate) fn save_main_window_bounds_to_data_dir(
+    data_dir: &Path,
+    position: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+) -> Result<(), String> {
+    let bounds = WindowBounds { position, size };
+    if !is_valid_window_bounds(bounds) {
+        return Ok(());
+    }
+    let persisted = PersistedMainWindowBounds {
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        height: size.height,
+    };
+    let value =
+        serde_json::to_value(persisted).map_err(|e| format!("序列化主窗边界失败: {e}"))?;
+    let path = app_config::app_config_path_for(data_dir);
+    app_config::update_config_map_at(&path, |map| {
+        map.insert(app_config::MAIN_WINDOW_BOUNDS_KEY.to_string(), value);
+        Ok(())
+    })
+}
+
+pub(crate) fn clamp_main_window_bounds_to_work_area(
+    position: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+    work_areas: &[(PhysicalPosition<i32>, PhysicalSize<u32>)],
+) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
+    let Some(&(fallback_pos, fallback_size)) = work_areas.first() else {
+        return (position, size);
+    };
+    let target_area = work_areas
+        .iter()
+        .copied()
+        .find(|&(wa_pos, wa_size)| rects_intersect(position, size, wa_pos, wa_size));
+    let (wa_pos, wa_size) = target_area.unwrap_or((fallback_pos, fallback_size));
+    let width = size.width.min(wa_size.width.max(1));
+    let height = size.height.min(wa_size.height.max(1));
+    let clamped_size = PhysicalSize::new(width, height);
+    let clamped_pos = if target_area.is_some() {
+        let max_x = wa_pos.x + (wa_size.width as i32 - width as i32).max(0);
+        let max_y = wa_pos.y + (wa_size.height as i32 - height as i32).max(0);
+        PhysicalPosition::new(
+            position.x.clamp(wa_pos.x, max_x),
+            position.y.clamp(wa_pos.y, max_y),
+        )
+    } else {
+        let x = wa_pos.x + ((wa_size.width as i32 - width as i32) / 2).max(0);
+        let y = wa_pos.y + ((wa_size.height as i32 - height as i32) / 2).max(0);
+        PhysicalPosition::new(x, y)
+    };
+    (clamped_pos, clamped_size)
+}
+
+fn parse_persisted_main_window_bounds(
+    map: &serde_json::Map<String, serde_json::Value>,
+) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
+    let raw = map.get(app_config::MAIN_WINDOW_BOUNDS_KEY)?.clone();
+    let parsed = serde_json::from_value::<PersistedMainWindowBounds>(raw).ok()?;
+    let bounds = WindowBounds {
+        position: PhysicalPosition::new(parsed.x, parsed.y),
+        size: PhysicalSize::new(parsed.width, parsed.height),
+    };
+    if !is_valid_window_bounds(bounds) {
+        return None;
+    }
+    Some((bounds.position, bounds.size))
+}
+
+fn is_standalone_mode(state: &FwWindowState) -> bool {
+    state
+        .standalone_mode
+        .lock()
+        .ok()
+        .map(|v| *v)
+        .unwrap_or(false)
+}
+
+fn restore_persisted_standalone_bounds(
+    app: &tauri::AppHandle,
+    window: &WebviewWindow,
+    state: &FwWindowState,
+) {
+    let Ok(data_dir) = crate::data_dir::resolve_data_dir(app) else {
+        return;
+    };
+    let Some((pos, size)) = load_main_window_bounds_from_data_dir(&data_dir) else {
+        return;
+    };
+    let work_areas: Vec<(PhysicalPosition<i32>, PhysicalSize<u32>)> = window
+        .available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|monitor| {
+            let wa = *monitor.work_area();
+            (wa.position, PhysicalSize::new(wa.size.width, wa.size.height))
+        })
+        .collect();
+    let (clamped_pos, clamped_size) = clamp_main_window_bounds_to_work_area(pos, size, &work_areas);
+    let _ = window.set_size(clamped_size);
+    let _ = window.set_position(clamped_pos);
+    remember_window_bounds(
+        state,
+        WindowBounds {
+            position: clamped_pos,
+            size: clamped_size,
+        },
+    );
+}
+
+fn schedule_standalone_bounds_persist(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    state: Arc<FwWindowState>,
+) {
+    let seq = state
+        .bounds_report_seq
+        .fetch_add(1, Ordering::Relaxed)
+        .saturating_add(1);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(BOUNDS_REPORT_DELAY_MS)).await;
+        if state.bounds_report_seq.load(Ordering::Relaxed) != seq {
+            return;
+        }
+        remember_window_bounds_from_window(&window, &state);
+        persist_remembered_standalone_bounds(&app, &state);
+    });
+}
+
+fn persist_remembered_standalone_bounds(app: &tauri::AppHandle, state: &FwWindowState) {
+    let bounds = state.last_window_bounds.lock().ok().and_then(|last| *last);
+    let Some(bounds) = bounds else {
+        return;
+    };
+    let Ok(data_dir) = crate::data_dir::resolve_data_dir(app) else {
+        return;
+    };
+    let _ = save_main_window_bounds_to_data_dir(&data_dir, bounds.position, bounds.size);
+}
+
+fn rects_intersect(
+    pos: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+    other_pos: PhysicalPosition<i32>,
+    other_size: PhysicalSize<u32>,
+) -> bool {
+    let pos2_x = pos.x.saturating_add(size.width as i32);
+    let pos2_y = pos.y.saturating_add(size.height as i32);
+    let other2_x = other_pos.x.saturating_add(other_size.width as i32);
+    let other2_y = other_pos.y.saturating_add(other_size.height as i32);
+    !(pos2_x <= other_pos.x
+        || pos2_y <= other_pos.y
+        || other2_x <= pos.x
+        || other2_y <= pos.y)
 }
 
 fn emit_runtime_command(window: &WebviewWindow, command: Option<&str>) -> Result<(), String> {
@@ -504,7 +716,10 @@ fn is_valid_window_bounds(bounds: WindowBounds) -> bool {
     {
         return false;
     }
-    bounds.size.width >= MIN_WINDOW_WIDTH && bounds.size.height >= MIN_WINDOW_HEIGHT
+    bounds.size.width >= MIN_WINDOW_WIDTH
+        && bounds.size.height >= MIN_WINDOW_HEIGHT
+        && bounds.size.width <= MAX_WINDOW_DIMENSION
+        && bounds.size.height <= MAX_WINDOW_DIMENSION
 }
 
 fn write_stdout_json_line(value: serde_json::Value) {
