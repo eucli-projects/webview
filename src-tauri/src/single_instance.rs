@@ -110,7 +110,8 @@ fn write_instance_state(
     };
     let payload =
         serde_json::to_string_pretty(&state).map_err(|e| format!("序列化单实例状态失败: {e}"))?;
-    fs::write(path, format!("{payload}\n")).map_err(|e| format!("写入单实例状态失败: {e}"))
+    crate::util::write_file_atomic(&path, format!("{payload}\n").as_bytes())
+        .map_err(|e| format!("写入单实例状态失败: {e}"))
 }
 
 fn remove_instance_state(desktop_identifier: &str) {

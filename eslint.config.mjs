@@ -22,7 +22,6 @@ const CONTROLLED_TAURI_FILES = [
   'src/collections/collectionsClient.ts',
   'src/collections/CollectionsPage.tsx',
   'src/collections/MainTopbar.tsx',
-  'src/collections/VideoSpeedSection.tsx',
   'src/App.tsx',
   'src/assetUrl.ts',
   'src/BrowserBarApp.tsx',
@@ -40,6 +39,9 @@ const USE_EFFECT_CALL_MESSAGE =
 
 const TIMER_CALL_MESSAGE =
   '禁止新增原生命令式定时器 setTimeout / setInterval / requestAnimationFrame / requestIdleCallback（规则依据：《TS/React 静态治理规则》事件驱动优先）。请改用事件通知、状态流转或受控调度封装。'
+
+const BROWSER_STORAGE_MESSAGE =
+  '禁止在生产代码使用易失浏览器存储 localStorage / sessionStorage / indexedDB 持久化配置或状态；所有需要跨重启保留的数据必须经由桌面端受控数据目录原子落盘。'
 
 // 规则 1：受控 Tauri 适配隔离。
 const tauriImportRestriction = [
@@ -86,6 +88,27 @@ const timerSyntaxRestriction = [
   {
     selector: 'CallExpression[callee.property.name=/^(setTimeout|setInterval|requestAnimationFrame|requestIdleCallback)$/]',
     message: TIMER_CALL_MESSAGE,
+  },
+]
+
+// 规则 4：禁止生产代码使用易失浏览器存储（localStorage / sessionStorage / indexedDB）。
+const browserStorageGlobalsRestriction = [
+  'error',
+  { name: 'localStorage', message: BROWSER_STORAGE_MESSAGE },
+  { name: 'sessionStorage', message: BROWSER_STORAGE_MESSAGE },
+  { name: 'indexedDB', message: BROWSER_STORAGE_MESSAGE },
+]
+
+const browserStorageSyntaxRestriction = [
+  {
+    selector:
+      'MemberExpression[object.name=/^(window|globalThis|self)$/][property.name=/^(localStorage|sessionStorage|indexedDB)$/]',
+    message: BROWSER_STORAGE_MESSAGE,
+  },
+  {
+    selector:
+      'MemberExpression[computed=true][object.name=/^(window|globalThis|self)$/][property.value=/^(localStorage|sessionStorage|indexedDB)$/]',
+    message: BROWSER_STORAGE_MESSAGE,
   },
 ]
 
@@ -165,28 +188,41 @@ export default tseslint.config(
       'no-empty': ['error', { allowEmptyCatch: true }],
     },
   },
-  // 未登记在历史清单中的文件：三条治理规则全部硬拦截。
+  // 规则 4 全局禁令覆盖所有非测试生产源码。
+  {
+    files: SOURCE_FILES,
+    ignores: TEST_FILES,
+    rules: {
+      'no-restricted-globals': browserStorageGlobalsRestriction,
+    },
+  },
+  // 未登记在历史清单中的文件：四条治理规则全部硬拦截。
   {
     files: SOURCE_FILES,
     ignores: [...TEST_FILES, ...USE_EFFECT_HISTORY_FILES, ...TIMER_HISTORY_FILES],
     rules: {
       'no-restricted-imports': tauriImportRestriction,
-      'no-restricted-syntax': [...useEffectSyntaxRestriction, ...timerSyntaxRestriction],
+      'no-restricted-syntax': [
+        ...useEffectSyntaxRestriction,
+        ...timerSyntaxRestriction,
+        ...browserStorageSyntaxRestriction,
+      ],
     },
   },
-  // 只有 useEffect 历史：useEffect 放行，定时器与 Tauri 适配隔离继续硬拦截。
+  // 只有 useEffect 历史：useEffect 放行，其余三条治理规则继续硬拦截。
   ...historyConfig(ONLY_USE_EFFECT_HISTORY_FILES, {
     'no-restricted-imports': tauriImportRestriction,
-    'no-restricted-syntax': timerSyntaxRestriction,
+    'no-restricted-syntax': [...timerSyntaxRestriction, ...browserStorageSyntaxRestriction],
   }),
-  // 只有定时器历史：定时器放行，useEffect 与 Tauri 适配隔离继续硬拦截。
+  // 只有定时器历史：定时器放行，其余三条治理规则继续硬拦截。
   ...historyConfig(ONLY_TIMER_HISTORY_FILES, {
     'no-restricted-imports': tauriImportRestriction,
-    'no-restricted-syntax': useEffectSyntaxRestriction,
+    'no-restricted-syntax': [...useEffectSyntaxRestriction, ...browserStorageSyntaxRestriction],
   }),
-  // 两类历史都有：只保留 Tauri 适配隔离。
+  // 两类历史都有：保留 Tauri 适配隔离与易失浏览器存储禁用。
   ...historyConfig(BOTH_HISTORY_FILES, {
     'no-restricted-imports': tauriImportRestriction,
+    'no-restricted-syntax': ['error', ...browserStorageSyntaxRestriction],
   }),
   // 受控 Tauri 适配文件只豁免 @tauri-apps/* 导入，其余治理规则照常。
   {

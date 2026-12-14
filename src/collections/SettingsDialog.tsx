@@ -21,6 +21,7 @@ import { DownloadSettingsSection } from './DownloadSettingsSection'
 import { IdentityManagementSection } from './IdentityManagementSection'
 import { VideoSpeedSection } from './VideoSpeedSection'
 import type { BrowserDownloadSettings } from '../browserDownloads'
+import type { WebviewSettings } from '../webviewSettings'
 import {
   DEFAULT_DESKTOP_ICON_LAYOUT,
   DESKTOP_ICON_GAP_MAX,
@@ -45,6 +46,7 @@ export function SettingsDialog(props: {
   identities: IdentityInfo[]
   open: boolean
   status: DataDirStatus | null
+  webviewSettings: WebviewSettings
   onClearWallpaper(): void
   onClose(): void
   onDeleteIdentity(identity: IdentityInfo): void
@@ -59,6 +61,7 @@ export function SettingsDialog(props: {
   onRestart(): void
   onSaveIconLayout(layout: DesktopIconLayout): void
   onSaveWallpaperPresetView(id: string, view: DesktopWallpaperView): void
+  onSaveWebviewSettings(settings: WebviewSettings): Promise<WebviewSettings>
   onSelectWallpaperPreset(id: string): void
 }) {
   const iconLayout = normalizeDesktopIconLayout(props.iconLayout)
@@ -183,7 +186,11 @@ export function SettingsDialog(props: {
                 onSavePresetView={props.onSaveWallpaperPresetView}
                 onSelectPreset={props.onSelectWallpaperPreset}
               />
-              <VideoSpeedSection />
+              <VideoSpeedSection
+                key={props.status?.dataDir || 'default'}
+                settings={props.webviewSettings}
+                onSave={props.onSaveWebviewSettings}
+              />
               <DownloadSettingsSection
                 busy={props.busy}
                 settings={props.downloadSettings}

@@ -120,10 +120,7 @@ pub(crate) fn write_identity_meta(
     let payload =
         serde_json::to_string_pretty(meta).map_err(|e| format!("序列化身份元数据失败: {e}"))?;
     let path = dir.join(IDENTITY_META_FILE);
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, format!("{payload}
-"))
-        .and_then(|()| std::fs::rename(&tmp, &path))
+    crate::util::write_file_atomic(&path, format!("{payload}\n").as_bytes())
         .map_err(|e| format!("写入登录空间 {space_id} 失败: {e}"))
 }
 

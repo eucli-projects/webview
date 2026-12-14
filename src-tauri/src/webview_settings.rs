@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -136,8 +137,7 @@ fn validate_webview_settings_for_save(
     Ok(settings)
 }
 
-pub(crate) fn load(app: &tauri::AppHandle) -> WebviewSettings {
-    let map = app_config::read_app_config_map(app);
+fn load_from_map(map: &serde_json::Map<String, serde_json::Value>) -> WebviewSettings {
     let v = map
         .get(app_config::WEBVIEW_SETTINGS_KEY)
         .cloned()
@@ -146,9 +146,25 @@ pub(crate) fn load(app: &tauri::AppHandle) -> WebviewSettings {
     sanitize_webview_settings_for_load(parsed)
 }
 
-pub(crate) fn save(app: &tauri::AppHandle, settings: WebviewSettings) -> Result<WebviewSettings, String> {
+pub(crate) fn load_from_data_dir(data_dir: &Path) -> WebviewSettings {
+    let path = app_config::app_config_path_for(data_dir);
+    let map = match app_config::read_config_map_at(&path) {
+        Ok(map) => map,
+        Err(error) => {
+            eprintln!("[webview][video-settings] {error}");
+            return WebviewSettings::default();
+        }
+    };
+    load_from_map(&map)
+}
+
+pub(crate) fn save_to_data_dir(
+    data_dir: &Path,
+    settings: WebviewSettings,
+) -> Result<WebviewSettings, String> {
     let normalized = validate_webview_settings_for_save(settings)?;
-    app_config::update_app_config_map(app, |map| {
+    let path = app_config::app_config_path_for(data_dir);
+    app_config::update_config_map_at(&path, |map| {
         map.insert(
             app_config::WEBVIEW_SETTINGS_KEY.to_string(),
             serde_json::to_value(normalized.clone()).map_err(|e| format!("序列化配置失败: {e}"))?,
@@ -158,10 +174,44 @@ pub(crate) fn save(app: &tauri::AppHandle, settings: WebviewSettings) -> Result<
     Ok(normalized)
 }
 
+pub(crate) fn load(app: &tauri::AppHandle) -> WebviewSettings {
+    let data_dir = match crate::data_dir::resolve_data_dir(app) {
+        Ok(dir) => dir,
+        Err(error) => {
+            eprintln!("[webview][video-settings] 解析数据目录失败: {error}");
+            return WebviewSettings::default();
+        }
+    };
+    load_from_data_dir(&data_dir)
+}
+
+pub(crate) fn save(
+    app: &tauri::AppHandle,
+    settings: WebviewSettings,
+) -> Result<WebviewSettings, String> {
+    let data_dir = crate::data_dir::resolve_data_dir(app)?;
+    save_to_data_dir(&data_dir, settings)
+}
+
 /// 注入网页的"视频倍速"运行时脚本（与宿主行为一致）。
 pub(crate) fn browser_video_injection_script(video: &WebviewVideoSettings) -> Result<String, String> {
+    browser_video_sync_config_script(video, None)
+}
+
+/// 同步网页"视频倍速"最新配置脚本：
+/// - 若运行时尚未挂载则完整挂载；
+/// - 始终刷新 `window.__fastwindowVideoSpeedConfig`（确保已开页面在刷新/跳转后也使用最新快捷键）；
+/// - `rate_override` 为 `Some(r)` 时恢复指定速率，否则应用最新默认速率。
+pub(crate) fn browser_video_sync_config_script(
+    video: &WebviewVideoSettings,
+    rate_override: Option<f64>,
+) -> Result<String, String> {
     let json = serde_json::to_string(video).map_err(|e| format!("序列化配置失败: {e}"))?;
     let quoted = serde_json::to_string(&json).map_err(|e| format!("序列化配置失败: {e}"))?;
+    let target_rate = match rate_override {
+        Some(rate) => clamp_video_rate(rate, video.max_rate),
+        None => clamp_video_rate(video.default_rate, video.max_rate),
+    };
 
     Ok(format!(
         r#"(function () {{
@@ -212,7 +262,7 @@ pub(crate) fn browser_video_injection_script(video: &WebviewVideoSettings) -> Re
   }};
 
   const ensure = () => {{
-    const r = applyRate(cfg.defaultRate);
+    const r = applyRate({target_rate});
     window.__fastwindowVideoSpeedCurrentRate = r;
     window.__fastwindowVideoSpeedToggleState = {{ activeKey: null, prevRate: null }};
   }};

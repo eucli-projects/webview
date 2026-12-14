@@ -180,6 +180,64 @@ export function collectModuleReferenceHits(
   return hits.sort(byLocation)
 }
 
+/**
+ * 收集对受禁全局对象（如 localStorage / sessionStorage / indexedDB）的直接引用
+ * 以及经由 window / globalThis / self 的属性访问或下标访问。
+ */
+export function collectForbiddenGlobalRefs(
+  files: readonly ContractSourceFile[],
+  forbiddenNames: ReadonlySet<string>,
+): ContractSourceLocation[] {
+  const globalReceivers = new Set(['window', 'globalThis', 'self'])
+  const hits: ContractSourceLocation[] = []
+
+  for (const file of files) {
+    const source = createSourceFile(file)
+    const visit = (node: ts.Node) => {
+      if (ts.isPropertyAccessExpression(node)) {
+        if (
+          ts.isIdentifier(node.expression) &&
+          globalReceivers.has(node.expression.text) &&
+          forbiddenNames.has(node.name.text)
+        ) {
+          hits.push(locate(file, source, node))
+        }
+        visit(node.expression)
+        return
+      }
+      if (ts.isElementAccessExpression(node)) {
+        const arg = node.argumentExpression
+        if (
+          ts.isIdentifier(node.expression) &&
+          globalReceivers.has(node.expression.text) &&
+          ts.isStringLiteral(arg) &&
+          forbiddenNames.has(arg.text)
+        ) {
+          hits.push(locate(file, source, node))
+        }
+      }
+      if (ts.isIdentifier(node) && forbiddenNames.has(node.text)) {
+        const parent = node.parent
+        const isDeclarationKey =
+          (ts.isPropertyAssignment(parent) && parent.name === node) ||
+          (ts.isPropertySignature(parent) && parent.name === node) ||
+          (ts.isPropertyDeclaration(parent) && parent.name === node) ||
+          (ts.isMethodDeclaration(parent) && parent.name === node) ||
+          (ts.isParameter(parent) && parent.name === node) ||
+          (ts.isVariableDeclaration(parent) && parent.name === node) ||
+          (ts.isTypeReferenceNode(parent) && parent.typeName === node)
+        if (!isDeclarationKey) {
+          hits.push(locate(file, source, node))
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+  }
+
+  return hits.sort(byLocation)
+}
+
 function byLocation(a: ContractSourceLocation, b: ContractSourceLocation) {
   return a.relPath.localeCompare(b.relPath) || a.line - b.line || a.column - b.column
 }
