@@ -1,5 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { dataDirAssetUrl } from '../assetUrl'
+import type { BrowserDownloadSettings } from '../browserDownloads'
 import { isTauriRuntime } from '../tauriRuntime'
 import type { DataDirStatus, DirectClient, RequestOptions } from './types'
 
@@ -53,6 +54,49 @@ export async function resolveDataDirStatus(): Promise<DataDirStatus> {
     }
   }
   return invoke<DataDirStatus>('data_dir_status')
+}
+
+function defaultBrowserDownloadDirFrom(dataDir: string): string {
+  const trimmed = dataDir.replace(/[\\/]+$/, '')
+  const sep = trimmed.includes('\\') ? '\\' : '/'
+  return trimmed ? `${trimmed}${sep}browser-downloads` : 'browser-downloads'
+}
+
+export async function resolveBrowserDownloadSettings(
+  fallbackDataDir?: string | null,
+): Promise<BrowserDownloadSettings> {
+  if (isDevBrowserRuntime()) {
+    const base = fallbackDataDir || (await requestDevEndpoint()).dataDir || ''
+    const defaultDir = defaultBrowserDownloadDirFrom(base)
+    return {
+      downloadDir: defaultDir,
+      defaultDownloadDir: defaultDir,
+      customDownloadDir: null,
+      isCustom: false,
+    }
+  }
+  return invoke<BrowserDownloadSettings>('get_browser_download_settings')
+}
+
+export async function pickBrowserDownloadDir(): Promise<BrowserDownloadSettings | null> {
+  if (isDevBrowserRuntime()) {
+    throw new Error('开发浏览器预览模式不支持打开系统目录选择器')
+  }
+  return invoke<BrowserDownloadSettings | null>('pick_browser_download_dir')
+}
+
+export async function resetBrowserDownloadDir(): Promise<BrowserDownloadSettings> {
+  if (isDevBrowserRuntime()) {
+    return resolveBrowserDownloadSettings()
+  }
+  return invoke<BrowserDownloadSettings>('reset_browser_download_dir')
+}
+
+export async function openBrowserDownloadDir(): Promise<void> {
+  if (isDevBrowserRuntime()) {
+    throw new Error('开发浏览器预览模式不支持打开系统文件夹')
+  }
+  await invoke('open_browser_download_dir')
 }
 
 async function requestDevCollections<T>(method: string, params?: unknown): Promise<T> {

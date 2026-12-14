@@ -17,8 +17,10 @@ import {
   alpha,
 } from '@mui/material'
 import { DesktopWallpaperSettings } from './DesktopWallpaperSettings'
+import { DownloadSettingsSection } from './DownloadSettingsSection'
 import { IdentityManagementSection } from './IdentityManagementSection'
 import { VideoSpeedSection } from './VideoSpeedSection'
+import type { BrowserDownloadSettings } from '../browserDownloads'
 import {
   DEFAULT_DESKTOP_ICON_LAYOUT,
   DESKTOP_ICON_GAP_MAX,
@@ -38,6 +40,7 @@ export function SettingsDialog(props: {
   assetUrl?(assetId: string): string
   busy: boolean
   doc: WorkspaceView
+  downloadSettings: BrowserDownloadSettings | null
   iconLayout: DesktopIconLayout
   identities: IdentityInfo[]
   open: boolean
@@ -46,10 +49,13 @@ export function SettingsDialog(props: {
   onClose(): void
   onDeleteIdentity(identity: IdentityInfo): void
   onIdentityEditor(editor: IdentityEditor): void
+  onOpenDownloadDir(): void
   onPickDataDir(): void
+  onPickDownloadDir(): void
   onPickWallpaper(): void
   onPreviewIconLayout(layout: DesktopIconLayout): void
   onRemoveWallpaperPreset(id: string): void
+  onResetDownloadDir(): void
   onRestart(): void
   onSaveIconLayout(layout: DesktopIconLayout): void
   onSaveWallpaperPresetView(id: string, view: DesktopWallpaperView): void
@@ -70,7 +76,7 @@ export function SettingsDialog(props: {
         <Stack spacing={2.25}>
           <Box>
             <Typography variant="h2">设置</Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>管理桌面图标、壁纸、视频倍速、登录空间与数据目录。</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>管理桌面图标、壁纸、视频倍速、浏览器下载、登录空间与数据目录。</Typography>
           </Box>
           <Tabs value={tab} onChange={(_, value: SettingsTab) => setTab(value)} variant="fullWidth">
             <Tab value="general" label="常规" />
@@ -178,6 +184,13 @@ export function SettingsDialog(props: {
                 onSelectPreset={props.onSelectWallpaperPreset}
               />
               <VideoSpeedSection />
+              <DownloadSettingsSection
+                busy={props.busy}
+                settings={props.downloadSettings}
+                onOpenDir={props.onOpenDownloadDir}
+                onPickDir={props.onPickDownloadDir}
+                onResetDir={props.onResetDownloadDir}
+              />
               <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 1.5 }}>
                 <InfoBlock label="当前数据目录" value={props.status?.dataDir || '读取中'} mono />
                 <InfoBlock label="默认数据目录" value={props.status?.defaultDataDir || '读取中'} mono />

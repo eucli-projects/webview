@@ -4,6 +4,25 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { dataDirAssetUrl } from './assetUrl'
 import {
+  BROWSER_DOWNLOADS_UPDATED_EVENT,
+  canCancelDownload,
+  canOpenDownloadFile,
+  canPauseDownload,
+  canRemoveDownloadRecord,
+  canResumeDownload,
+  canRevealDownloadFile,
+  computeAggregateProgress,
+  computeDownloadPercent,
+  describeDownloadMeta,
+  downloadButtonLabel,
+  downloadPanelHeightFor,
+  hasClearableDownloads,
+  isDeletedDownload,
+  normalizeDownloadsPayload,
+  type BrowserDownloadItem,
+  type BrowserDownloadsPayload,
+} from './browserDownloads'
+import {
   BROWSER_PAGES_UPDATED_EVENT,
   type BrowserPageIcon,
   type BrowserPageInfo,
@@ -17,6 +36,8 @@ type SpeedCycleItem = {
   label: string
   rate: number
 }
+
+type BarPanel = 'none' | 'pages' | 'downloads'
 
 const PAGE_ITEM_HEIGHT = 36
 const PAGE_MENU_PADDING = 12
@@ -50,6 +71,8 @@ const ICON_PATH = {
     'M9.29 6.71c-.39.39-.39 1.02 0 1.41L13.17 12l-3.88 3.88c-.39.39-.39 1.02 0 1.41.39.39 1.02.39 1.41 0L15.41 12 9.7 6.71c-.38-.38-1.02-.38-1.41 0z',
   chevronDown: 'M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z',
   home: 'M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z',
+  download: 'M5 20h14v-2H5v2zm7-16v8.17l2.59-2.58L16 11l-4 4-4-4 1.41-1.41L11 12.17V4h1z',
+  folder: 'M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z',
   globe:
     'M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zm6.93 6h-2.95c-.32-1.25-.78-2.45-1.38-3.56 1.84.63 3.37 1.91 4.33 3.56zM12 4.04c.83 1.2 1.48 2.53 1.91 3.96h-3.82c.43-1.43 1.08-2.76 1.91-3.96zM4.26 14C4.1 13.36 4 12.69 4 12s.1-1.36.26-2h3.38c-.08.66-.14 1.32-.14 2 0 .68.06 1.34.14 2H4.26zm.82 2h2.95c.32 1.25.78 2.45 1.38 3.56-1.84-.63-3.37-1.9-4.33-3.56zm2.95-8H5.08c.96-1.66 2.49-2.93 4.33-3.56C8.81 5.55 8.35 6.75 8.03 8zM12 19.96c-.83-1.2-1.48-2.53-1.91-3.96h3.82c-.43 1.43-1.08 2.76-1.91 3.96zM14.34 14H9.66c-.09-.66-.16-1.32-.16-2 0-.68.07-1.35.16-2h4.68c.09.65.16 1.32.16 2 0 .68-.07 1.34-.16 2zm.25 5.56c.6-1.11 1.06-2.31 1.38-3.56h2.95c-.96 1.65-2.49 2.93-4.33 3.56zM16.36 14c.08-.66.14-1.32.14-2 0-.68-.06-1.34-.14-2h3.38c.16.64.26 1.31.26 2s-.1 1.36-.26 2h-3.38z',
 } as const
@@ -78,14 +101,24 @@ export default function BrowserBarApp() {
   const [speedIndex, setSpeedIndex] = useState<number>(0)
   const [pages, setPages] = useState<BrowserPageInfo[]>([])
   const [activeLabel, setActiveLabel] = useState<string | null>(null)
-  const [pageMenuOpen, setPageMenuOpen] = useState(false)
+  const [activePanel, setActivePanel] = useState<BarPanel>('none')
+  const [downloads, setDownloads] = useState<BrowserDownloadItem[]>([])
+  const [activeDownloadCount, setActiveDownloadCount] = useState(0)
+  const [hasUnreadDownload, setHasUnreadDownload] = useState(false)
+  const [downloadNotice, setDownloadNotice] = useState<string | null>(null)
   const [dataDir, setDataDir] = useState<string | null>(null)
   const currentRateRef = useRef(1)
   const defaultRateRef = useRef(1)
   const activeLabelRef = useRef<string | null>(null)
+  const activePanelRef = useRef<BarPanel>('none')
+  const seenDownloadIdRef = useRef<string | null>(null)
   const pageRateRestoredRef = useRef(false)
   const switcherButtonRef = useRef<HTMLButtonElement | null>(null)
+  const downloadButtonRef = useRef<HTMLButtonElement | null>(null)
   const toggleRef = useRef<{ activeKey: string | null; prevRate: number | null }>({ activeKey: null, prevRate: null })
+  const pageMenuOpen = activePanel === 'pages'
+  const downloadMenuOpen = activePanel === 'downloads'
+  activePanelRef.current = activePanel
 
   useEffect(() => {
     void invoke<boolean>('browser_stack_get_pinned')
@@ -125,8 +158,27 @@ export default function BrowserBarApp() {
     }
   }, [])
 
+  const applyDownloads = useCallback((payload: Partial<BrowserDownloadsPayload> | null | undefined, initial = false) => {
+    const normalized = normalizeDownloadsPayload(payload)
+    setDownloads(normalized.items)
+    setActiveDownloadCount(normalized.activeCount)
+    const latestFinished = normalized.items.find(
+      item => item.status === 'completed' || item.status === 'failed',
+    )?.id ?? null
+    if (initial || activePanelRef.current === 'downloads') {
+      seenDownloadIdRef.current = latestFinished
+      if (activePanelRef.current === 'downloads') setHasUnreadDownload(false)
+      return
+    }
+    if (latestFinished && latestFinished !== seenDownloadIdRef.current) {
+      seenDownloadIdRef.current = latestFinished
+      setHasUnreadDownload(true)
+    }
+  }, [])
+
   useEffect(() => {
-    let unlisten: UnlistenFn | null = null
+    let unlistenPages: UnlistenFn | null = null
+    let unlistenDownloads: UnlistenFn | null = null
     let cancelled = false
 
     void invoke<BrowserPagesPayload>('browser_stack_pages')
@@ -137,15 +189,28 @@ export default function BrowserBarApp() {
     void listen<BrowserPagesPayload>(BROWSER_PAGES_UPDATED_EVENT, event => applyPayload(event.payload))
       .then(nextUnlisten => {
         if (cancelled) nextUnlisten()
-        else unlisten = nextUnlisten
+        else unlistenPages = nextUnlisten
+      })
+      .catch(() => {})
+
+    void invoke<BrowserDownloadsPayload>('browser_downloads_list')
+      .then(payload => {
+        if (!cancelled) applyDownloads(payload, true)
+      })
+      .catch(() => {})
+    void listen<BrowserDownloadsPayload>(BROWSER_DOWNLOADS_UPDATED_EVENT, event => applyDownloads(event.payload, false))
+      .then(nextUnlisten => {
+        if (cancelled) nextUnlisten()
+        else unlistenDownloads = nextUnlisten
       })
       .catch(() => {})
 
     return () => {
       cancelled = true
-      unlisten?.()
+      unlistenPages?.()
+      unlistenDownloads?.()
     }
-  }, [applyPayload])
+  }, [applyDownloads, applyPayload])
 
   useEffect(() => {
     if (!activeLabelRef.current) return
@@ -273,7 +338,7 @@ export default function BrowserBarApp() {
 
   const runBarCommand = useCallback(
     (cmd: string) => {
-      setPageMenuOpen(false)
+      setActivePanel('none')
       setSpeedOpen(false)
       void call(cmd)
     },
@@ -311,13 +376,19 @@ export default function BrowserBarApp() {
 
   // 面板开合的唯一驱动：状态变化 → 通知 Rust 调整顶部栏窗口高度。
   useEffect(() => {
-    const open = pageMenuOpen && pages.length > 0
-    const panelHeight = open ? panelHeightFor(pages.length) : 0
+    const pagesVisible = activePanel === 'pages' && pages.length > 0
+    const downloadsVisible = activePanel === 'downloads'
+    const open = pagesVisible || downloadsVisible
+    const panelHeight = pagesVisible
+      ? panelHeightFor(pages.length)
+      : downloadsVisible
+        ? downloadPanelHeightFor(downloads.length, Boolean(downloadNotice))
+        : 0
     void invoke('browser_stack_set_bar_panel', { open, panelHeight }).catch(() => {})
-  }, [pageMenuOpen, pages.length, panelHeightFor])
+  }, [activePanel, downloadNotice, downloads.length, pages.length, panelHeightFor])
 
   useEffect(() => {
-    const onBlur = () => setPageMenuOpen(false)
+    const onBlur = () => setActivePanel('none')
     window.addEventListener('blur', onBlur)
     return () => window.removeEventListener('blur', onBlur)
   }, [])
@@ -325,38 +396,153 @@ export default function BrowserBarApp() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
-      if (pageMenuOpen) {
+      if (activePanel !== 'none') {
         event.preventDefault()
-        setPageMenuOpen(false)
-        switcherButtonRef.current?.focus()
+        const closingPanel = activePanel
+        setActivePanel('none')
+        if (closingPanel === 'pages') switcherButtonRef.current?.focus()
+        else downloadButtonRef.current?.focus()
       }
       setSpeedOpen(false)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [pageMenuOpen])
+  }, [activePanel])
 
   const refreshPages = useCallback(() => {
     void invoke<BrowserPagesPayload>('browser_stack_pages').then(applyPayload).catch(() => {})
   }, [applyPayload])
 
+  const refreshDownloads = useCallback(() => {
+    void invoke<BrowserDownloadsPayload>('browser_downloads_list')
+      .then(payload => applyDownloads(payload, false))
+      .catch(() => {})
+  }, [applyDownloads])
+
   const togglePageMenu = useCallback(() => {
     if (pageMenuOpen) {
-      setPageMenuOpen(false)
+      setActivePanel('none')
       return
     }
     setSpeedOpen(false)
     void invoke<BrowserPagesPayload>('browser_stack_pages')
       .then(payload => {
         applyPayload(payload)
-        setPageMenuOpen(true)
+        setActivePanel('pages')
       })
-      .catch(() => setPageMenuOpen(true))
+      .catch(() => setActivePanel('pages'))
   }, [pageMenuOpen, applyPayload])
+
+  const toggleDownloadMenu = useCallback(() => {
+    if (downloadMenuOpen) {
+      setActivePanel('none')
+      return
+    }
+    setSpeedOpen(false)
+    setDownloadNotice(null)
+    setHasUnreadDownload(false)
+    void invoke<BrowserDownloadsPayload>('browser_downloads_list')
+      .then(payload => {
+        applyDownloads(payload, true)
+        setActivePanel('downloads')
+      })
+      .catch(() => setActivePanel('downloads'))
+  }, [downloadMenuOpen, applyDownloads])
+
+  const openDownloadFile = useCallback(
+    async (id: string) => {
+      setDownloadNotice(null)
+      try {
+        await invoke('browser_download_open_file', { id })
+        setActivePanel('none')
+      } catch (e) {
+        setDownloadNotice(String(e || '打开文件失败'))
+        refreshDownloads()
+      }
+    },
+    [refreshDownloads],
+  )
+
+  const revealDownloadFile = useCallback(
+    async (id: string) => {
+      setDownloadNotice(null)
+      try {
+        await invoke('browser_download_reveal_file', { id })
+        setActivePanel('none')
+      } catch (e) {
+        setDownloadNotice(String(e || '打开资源管理器失败'))
+        refreshDownloads()
+      }
+    },
+    [refreshDownloads],
+  )
+
+  const openDownloadFolder = useCallback(async () => {
+    setDownloadNotice(null)
+    try {
+      await invoke('open_browser_download_dir')
+      setActivePanel('none')
+    } catch (e) {
+      setDownloadNotice(String(e || '打开下载目录失败'))
+    }
+  }, [])
+
+  const removeDownloadItem = useCallback(
+    async (id: string) => {
+      setDownloadNotice(null)
+      try {
+        const payload = await invoke<BrowserDownloadsPayload>('browser_download_remove', { id })
+        applyDownloads(payload, true)
+      } catch (e) {
+        setDownloadNotice(String(e || '移除记录失败'))
+      }
+    },
+    [applyDownloads],
+  )
+
+  const pauseDownloadItem = useCallback(async (id: string) => {
+    setDownloadNotice(null)
+    try {
+      await invoke('browser_download_pause', { id })
+    } catch (e) {
+      setDownloadNotice(String(e || '暂停下载失败'))
+    }
+  }, [])
+
+  const resumeDownloadItem = useCallback(async (id: string) => {
+    setDownloadNotice(null)
+    try {
+      await invoke('browser_download_resume', { id })
+    } catch (e) {
+      setDownloadNotice(String(e || '继续下载失败'))
+    }
+  }, [])
+
+  const cancelDownloadItem = useCallback(
+    async (id: string) => {
+      setDownloadNotice(null)
+      try {
+        await invoke('browser_download_cancel', { id })
+      } catch (e) {
+        setDownloadNotice(String(e || '取消下载失败'))
+      }
+    },
+    [],
+  )
+
+  const clearDownloadHistory = useCallback(async () => {
+    setDownloadNotice(null)
+    try {
+      const payload = await invoke<BrowserDownloadsPayload>('browser_downloads_clear')
+      applyDownloads(payload, true)
+    } catch (e) {
+      setDownloadNotice(String(e || '清空记录失败'))
+    }
+  }, [applyDownloads])
 
   const activatePage = useCallback(
     (label: string) => {
-      setPageMenuOpen(false)
+      setActivePanel('none')
       void invoke('browser_stack_activate_page', { label }).catch(refreshPages)
     },
     [refreshPages],
@@ -377,10 +563,19 @@ export default function BrowserBarApp() {
       if (index < 0) return
       const next = pages[(index + delta + pages.length) % pages.length]
       if (!next) return
-      setPageMenuOpen(false)
+      setActivePanel('none')
       void invoke('browser_stack_activate_page', { label: next.label }).catch(refreshPages)
     },
     [activeLabel, pages, refreshPages],
+  )
+
+  const aggregateDownloadPercent = useMemo(
+    () => computeAggregateProgress(downloads),
+    [downloads],
+  )
+  const pausedDownloadCount = useMemo(
+    () => downloads.filter(item => item.status === 'paused').length,
+    [downloads],
   )
 
   return (
@@ -415,7 +610,7 @@ export default function BrowserBarApp() {
             aria-label={`倍速 ${speedLabel}`}
             title={`倍速 ${speedLabel}`}
             onClick={() => {
-              if (!speedOpen) setPageMenuOpen(false)
+              if (!speedOpen) setActivePanel('none')
               setSpeedOpen(v => !v)
             }}
             disabled={!webview}
@@ -515,6 +710,30 @@ export default function BrowserBarApp() {
         </div>
 
         <div className="browser-bar-controls browser-bar-controls-right" onPointerDown={e => e.stopPropagation()}>
+          <button
+            type="button"
+            ref={downloadButtonRef}
+            className={`browser-bar-download-btn${downloadMenuOpen || activeDownloadCount > 0 || pausedDownloadCount > 0 ? ' browser-bar-download-btn-active' : ''}`}
+            aria-label="下载列表"
+            aria-haspopup="menu"
+            aria-expanded={downloadMenuOpen}
+            title="查看下载记录"
+            onClick={toggleDownloadMenu}
+          >
+            <Icon d={ICON_PATH.download} size={16} />
+            <span className="browser-bar-download-btn-label">
+              {downloadButtonLabel(activeDownloadCount, aggregateDownloadPercent, pausedDownloadCount)}
+            </span>
+            {hasUnreadDownload ? <span className="browser-bar-download-dot" aria-hidden="true" /> : null}
+            {activeDownloadCount > 0 || pausedDownloadCount > 0 ? (
+              <span className="browser-bar-download-btn-progress" aria-hidden="true">
+                <span
+                  className={`browser-bar-download-btn-progress-fill${activeDownloadCount === 0 ? ' browser-bar-download-progress-paused' : aggregateDownloadPercent === null ? ' browser-bar-download-progress-indeterminate' : ''}`}
+                  style={aggregateDownloadPercent !== null ? { width: `${aggregateDownloadPercent}%` } : undefined}
+                />
+              </span>
+            ) : null}
+          </button>
           <button type="button" className="browser-bar-btn" aria-label="刷新" title="刷新" onClick={() => runBarCommand('browser_reload')}>
             <Icon d={ICON_PATH.refresh} />
           </button>
@@ -523,7 +742,7 @@ export default function BrowserBarApp() {
             className={`browser-bar-btn${pinned ? ' browser-bar-btn-active' : ''}`}
             aria-label={pinned ? '取消图钉' : '图钉置顶'}
             title={pinned ? '取消图钉' : '图钉置顶'}
-            onClick={() => { setPageMenuOpen(false); setSpeedOpen(false); void togglePinned() }}
+            onClick={() => { setActivePanel('none'); setSpeedOpen(false); void togglePinned() }}
           >
             <Icon d={pinned ? ICON_PATH.pinFilled : ICON_PATH.pinOutlined} />
           </button>
@@ -539,8 +758,8 @@ export default function BrowserBarApp() {
         </div>
       </div>
 
-      {pageMenuOpen ? (
-        <div className="browser-bar-page-backdrop" onPointerDown={e => { e.stopPropagation(); setPageMenuOpen(false) }} />
+      {activePanel !== 'none' ? (
+        <div className="browser-bar-page-backdrop" onPointerDown={e => { e.stopPropagation(); setActivePanel('none') }} />
       ) : null}
 
       {pageMenuOpen ? (
@@ -566,6 +785,147 @@ export default function BrowserBarApp() {
               </button>
             </div>
           ))}
+        </div>
+      ) : null}
+
+      {downloadMenuOpen ? (
+        <div className="browser-bar-download-panel" role="menu" aria-label="下载记录" onPointerDown={e => e.stopPropagation()}>
+          <div className="browser-bar-download-header">
+            <span className="browser-bar-download-title">
+              下载记录{downloads.length ? `（${downloads.length}）` : ''}
+            </span>
+            <div className="browser-bar-download-header-actions">
+              <button
+                type="button"
+                className="browser-bar-download-header-btn"
+                title="打开下载文件夹"
+                onClick={() => void openDownloadFolder()}
+              >
+                <Icon d={ICON_PATH.folder} size={14} />
+                <span>打开目录</span>
+              </button>
+              <button
+                type="button"
+                className="browser-bar-download-header-btn"
+                disabled={!hasClearableDownloads(downloads)}
+                title="清空已结束的下载记录（不删除文件）"
+                onClick={() => void clearDownloadHistory()}
+              >
+                清空
+              </button>
+            </div>
+          </div>
+
+          {downloadNotice ? (
+            <div className="browser-bar-download-notice" role="status">{downloadNotice}</div>
+          ) : null}
+
+          {downloads.length === 0 ? (
+            <div className="browser-bar-download-empty">
+              <div className="browser-bar-download-empty-title">暂无下载记录</div>
+              <div className="browser-bar-download-empty-sub">网页下载的文件会自动保存到当前下载目录</div>
+            </div>
+          ) : (
+            <div className="browser-bar-download-list">
+              {downloads.map(item => {
+                const deleted = isDeletedDownload(item)
+                const percent = computeDownloadPercent(item)
+                const metaText = describeDownloadMeta(item)
+                return (
+                  <div
+                    key={item.id}
+                    className={`browser-bar-download-item${deleted ? ' browser-bar-download-item-deleted' : ''}`}
+                  >
+                    <div className="browser-bar-download-info">
+                      <div
+                        className={`browser-bar-download-name${deleted ? ' browser-bar-download-name-deleted' : ''}`}
+                        title={item.filePath || item.fileName}
+                      >
+                        {item.fileName}
+                      </div>
+                      {item.status === 'inProgress' || item.status === 'paused' ? (
+                        <div className="browser-bar-download-progress-track" aria-label="下载进度">
+                          <div
+                            className={`browser-bar-download-progress-fill${item.status === 'paused' ? ' browser-bar-download-progress-paused' : percent === null ? ' browser-bar-download-progress-indeterminate' : ''}`}
+                            style={percent !== null ? { width: `${percent}%` } : undefined}
+                          />
+                        </div>
+                      ) : null}
+                      <div
+                        className={`browser-bar-download-meta${deleted ? ' browser-bar-download-meta-deleted' : item.status === 'failed' ? ' browser-bar-download-meta-warn' : ''}`}
+                        title={metaText}
+                      >
+                        {metaText}
+                      </div>
+                    </div>
+                    <div className="browser-bar-download-actions">
+                      {canPauseDownload(item) ? (
+                        <button
+                          type="button"
+                          className="browser-bar-download-action"
+                          title="暂停下载"
+                          onClick={() => void pauseDownloadItem(item.id)}
+                        >
+                          暂停
+                        </button>
+                      ) : null}
+                      {canResumeDownload(item) ? (
+                        <button
+                          type="button"
+                          className="browser-bar-download-action browser-bar-download-action-primary"
+                          title="继续下载"
+                          onClick={() => void resumeDownloadItem(item.id)}
+                        >
+                          继续
+                        </button>
+                      ) : null}
+                      {canCancelDownload(item) ? (
+                        <button
+                          type="button"
+                          className="browser-bar-download-action browser-bar-download-action-danger"
+                          title="取消本次下载"
+                          onClick={() => void cancelDownloadItem(item.id)}
+                        >
+                          取消
+                        </button>
+                      ) : null}
+                      {canOpenDownloadFile(item) ? (
+                        <button
+                          type="button"
+                          className="browser-bar-download-action browser-bar-download-action-primary"
+                          title="打开文件"
+                          onClick={() => void openDownloadFile(item.id)}
+                        >
+                          打开
+                        </button>
+                      ) : null}
+                      {canRevealDownloadFile(item) ? (
+                        <button
+                          type="button"
+                          className="browser-bar-download-action"
+                          title="在资源管理器中打开并定位文件"
+                          onClick={() => void revealDownloadFile(item.id)}
+                        >
+                          资源管理器
+                        </button>
+                      ) : null}
+                      {canRemoveDownloadRecord(item) ? (
+                        <button
+                          type="button"
+                          className="browser-bar-download-remove"
+                          aria-label={`移除 ${item.fileName}`}
+                          title="从列表移除（不删除文件）"
+                          onClick={() => void removeDownloadItem(item.id)}
+                        >
+                          <Icon d={ICON_PATH.close} size={13} />
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
         </div>
       ) : null}
     </div>
