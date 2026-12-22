@@ -199,6 +199,11 @@ pub(crate) fn remove_identity_dir(data_dir: &Path, space_id: &str) {
 }
 
 fn migrate_if_needed(app: &tauri::AppHandle, user_data_folder: &Path) {
+    // 隔离实例（显式指定 dataDir）绝不读取宿主机配置目录或搬迁宿主机 %LOCALAPPDATA% 历史浏览器数据。
+    if crate::launch_config::current().data_dir_override().is_some() {
+        return;
+    }
+
     // 用户切换数据目录留下的搬迁任务：默认空间与身份空间整包跟随。
     if let Some(pending) = pending_source(app) {
         migrate_pending(app, &pending, user_data_folder);

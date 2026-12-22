@@ -1,8 +1,11 @@
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { devServerPort } from './scripts/lib/launch-config.mjs'
 import { createDevCollectionsBridge } from './scripts/lib/dev-collections-bridge.mjs'
 
+const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const DEV_ENDPOINT_PATH = '/__webview_dev_endpoint'
 const DEV_COLLECTIONS_PATH = '/__webview_dev_collections'
 
@@ -44,12 +47,13 @@ function devHarnessPlugin() {
 }
 
 export default defineConfig({
+  cacheDir: process.env.WEBVIEW_VITE_CACHE_DIR || path.join(ROOT_DIR, 'node_modules/.vite'),
   clearScreen: false,
   plugins: [react(), devHarnessPlugin()],
   server: {
     host: '127.0.0.1',
-    // 端口取自启动配置（launch/launch.local.json 的 devServerPort），缺省 1440；
-    // 隔离验收时由 dev-web-harness 以 --port 覆盖为租约分配端口。
+    // 端口取自环境变量 WEBVIEW_DEV_SERVER_PORT 或启动配置（launch/launch.local.json 的 devServerPort），缺省 1440；
+    // 隔离验收时由 dev-web-harness 以 --port 覆盖为隔离端口。
     port: devServerPort(),
     strictPort: true,
     watch: {

@@ -17,13 +17,23 @@ pub(crate) fn install_standalone_tray(
         return Ok(());
     }
 
-    let show = MenuItem::with_id(app, "show", "显示窗口", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+    let instance = crate::launch_config::current().instance();
+    let show_label = match instance {
+        Some(inst) => format!("显示窗口 ({inst})"),
+        None => "显示窗口".to_string(),
+    };
+    let quit_label = match instance {
+        Some(inst) => format!("退出 ({inst})"),
+        None => "退出".to_string(),
+    };
+
+    let show = MenuItem::with_id(app, "show", &show_label, true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", &quit_label, true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &quit])?;
     let state_for_menu = window_state.clone();
     let state_for_click = window_state;
 
-    let _tray = TrayIconBuilder::new()
+    let mut builder = TrayIconBuilder::new()
         .icon(
             app.default_window_icon()
                 .expect("default window icon missing")
@@ -50,8 +60,13 @@ pub(crate) fn install_standalone_tray(
                 let app = tray.app_handle();
                 show_wake_surface(app, &state_for_click);
             }
-        })
-        .build(app)?;
+        });
+
+    if let Some(inst) = instance {
+        builder = builder.tooltip(format!("webview ({inst})"));
+    }
+
+    let _tray = builder.build(app)?;
 
     Ok(())
 }

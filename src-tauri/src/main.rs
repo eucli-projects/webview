@@ -223,7 +223,7 @@ fn main() {
             let main_data_dir = browser_data_dir.path().map(std::path::Path::to_path_buf);
             app.manage(browser_data_dir);
             browser_stack::hydrate_pinned_from_config(app.handle());
-            fw_window::create_main_window(app.handle(), main_data_dir.as_deref())?;
+            fw_window::create_main_window(app.handle(), main_data_dir.as_deref(), launch.cdp_port())?;
 
             let window = app
                 .get_webview_window("main")

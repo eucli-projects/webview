@@ -197,17 +197,20 @@ fn apply_browser_space<'a>(
     space_id: &str,
 ) -> Result<tauri::WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle>, String> {
     if space_id.is_empty() {
-        // 默认空间与主窗口共享同一 WebView2 用户数据目录，须沿用主窗口的额外浏览器参数
-        // （如开发态远程调试参数），避免同目录环境参数不一致触发 WebView2 状态冲突。
-        if let Some(args) = app
+        // 默认空间与主窗口共享同一 WebView2 用户数据目录，须沿用主窗口合并后的额外浏览器参数
+        // （含 --cdp-port 远程调试参数），避免同目录环境参数不一致触发 WebView2 状态冲突。
+        let base_args = app
             .config()
             .app
             .windows
             .iter()
             .find(|w| w.label == "main")
-            .and_then(|w| w.additional_browser_args.as_deref())
-        {
-            builder = builder.additional_browser_args(args);
+            .and_then(|w| w.additional_browser_args.as_deref());
+        if let Some(args) = crate::fw_window::merge_additional_browser_args(
+            base_args,
+            crate::launch_config::current().cdp_port(),
+        ) {
+            builder = builder.additional_browser_args(&args);
         }
         return Ok(match app.state::<BrowserDataDir>().path() {
             Some(dir) => builder.data_directory(dir.to_path_buf()),

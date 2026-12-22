@@ -9,7 +9,7 @@
 ## 常用开发与构建入口
 
 ```powershell
-pnpm run tauri:dev           # 开发启动（前端端口按 launch/launch.local.json 对齐）
+pnpm run tauri:dev           # 开发启动（前端端口按 WEBVIEW_DEV_SERVER_PORT / launch/launch.local.json 对齐）
 pnpm run build:backend       # 编译 Go sidecar
 pnpm run build:ui            # backend + vite + resources
 pnpm run build:app:dev       # 装配开发态程序目录
@@ -25,12 +25,13 @@ pnpm run apps:version:check  # 校验版本号一致性
 | --- | --- |
 | `node scripts/run-eucli-actions.mjs --list` | 查看全部可用动作名 |
 | `node scripts/run-eucli-actions.mjs verify-static` | 静态门禁：TS/ESLint/Go Lint/Clippy + 密钥扫描 + 版本一致性 |
-| `node scripts/run-eucli-actions.mjs verify-unit` | 全量单测与属性测试（构建脚本、Vitest、界面脚本、Go、Rust、属性、工具自测） |
+| `node scripts/run-eucli-actions.mjs verify-unit` | 全量单测与属性测试（构建脚本、Vitest、界面脚本、Go、Rust、属性、工具与隔离自测） |
 | `node scripts/run-eucli-actions.mjs package` | 正式编译并装配 Windows 商店基础成品包（zip） |
+| `node scripts/run-eucli-actions.mjs verify-instances` | 仓内自隔离真机验证：自隔离自检 + 测试数据真机 + 界面快检与属性探索 + 桌面静默实机 |
 | `node scripts/run-eucli-actions.mjs ci-status` | 查看最近 5 次云端 CI 运行状态（`gh run list --limit 5`） |
 | `node scripts/run-eucli-actions.mjs ci-watch` | 按 30 秒间隔监听云端 CI 并返回退出码（`gh run watch --interval 30 --exit-status`） |
 | `eucli-run run webview verify-fast` | 本地快速闭环：静态检查 + 属性单测 + 轻量界面验收 |
-| `eucli-run run webview verify-all` | 本地整仓全量验收：静态 + 全部单测 + 界面快检 + 测试数据真机 + 桌面静默实机 |
+| `eucli-run run webview verify-all` | 整仓全量验收：静态 + 全部单测 + 全量自隔离真机验证 |
 | `eucli-run run webview testdata-list` | 查看测试数据生成器预设与主题清单 |
 
 底层 `atom-*` 原子与上层 `verify-*` 自由叠层封装的真实契约以 `eucli-run.json` 为准；各原子职责、参数与测试数据生成器的完整用法见：
@@ -41,10 +42,10 @@ pnpm run apps:version:check  # 校验版本号一致性
 
 ## Windows 云端 CI 与分支协作流
 
-仓库通过 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 GitHub Actions `windows-latest` 上运行薄外壳云端验证（直接调用 `node scripts/run-eucli-actions.mjs`）：
+仓库通过 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 GitHub Actions `windows-latest` 上运行全栈云端验证（直接调用 `node scripts/run-eucli-actions.mjs`）：
 
-- **云端自动执行**：`verify-static`（静态检查、密钥扫描、版本校验）→ `verify-unit`（全量单测与属性测试）→ `package`（Windows 正式编译、元数据核验与成品 zip 打包，并上传 14 天构建产物）。
-- **暂留本地边界**：依赖 `eucli-inst` 租约的界面与静默实机验收（`verify-ui-fast`、`atom-inst-testdata`、`atom-desktop-silent`）暂维持本地执行，不强塞进云端 CI。
+- **云端自动执行**：`verify-static`（静态检查、密钥扫描、版本校验）→ `verify-unit`（全量单测、属性测试与隔离库单测）→ `package`（Windows 正式编译、元数据核验与成品 zip 打包）→ `verify-instances`（双实例自隔离自检、测试数据真机、原生 CDP 界面快检/属性探索、静默桌面实机验收）→ 上传 14 天构建产物。
+- **零外部托管依赖**：全部真机与界面验证已迁至仓内自隔离会话（`.dev-tools/common/localinst`）与原生 CDP，可在本地与 GitHub Actions `windows-latest` 直接无依赖运行。
 
 推荐日常协作流程：
 
@@ -54,7 +55,7 @@ git switch main
 git pull --ff-only
 git switch -c feat/your-feature
 
-# 2. 本地改完后推分支，自动触发云端 Windows CI 全检与打包
+# 2. 本地改完后推分支，自动触发云端 Windows CI 全检、打包与真机验证
 #    推送 feat/**、fix/**、chore/**、ci/** 会自动触发工作流
 git push -u origin feat/your-feature
 gh run watch --interval 30 --exit-status

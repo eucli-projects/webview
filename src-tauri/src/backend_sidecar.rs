@@ -76,8 +76,12 @@ fn spawn_backend_child(
     data_dir::ensure_writable_dir(&data_dir)?;
 
     let mut cmd = Command::new(resolve_backend_sidecar(app)?);
+    cmd.env_remove(crate::launch_config::WEBVIEW2_USER_DATA_FOLDER_ENV);
     cmd.env("FW_APP_SESSION_TOKEN", session_token);
     cmd.env("FW_APP_DATA_DIR", &data_dir);
+    if let Some(port) = crate::launch_config::current().backend_port() {
+        cmd.arg("-port").arg(port.to_string());
+    }
     cmd.stdin(std::process::Stdio::null());
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::inherit());
