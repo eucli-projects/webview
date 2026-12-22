@@ -66,7 +66,7 @@ test('--list 输出仓根 eucli-run.json 声明的全部核心动作', () => {
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)
-  for (const required of ['package', 'atom-test-localinst', 'atom-verify-isolation', 'verify-static', 'verify-unit', 'verify-instances', 'verify-fast', 'verify-all', 'ci-status', 'ci-watch']) {
+  for (const required of ['package', 'atom-test-localinst', 'atom-test-ci-route', 'atom-verify-isolation', 'verify-static', 'verify-unit', 'verify-instances', 'verify-instances-local', 'verify-fast', 'verify-all', 'verify-all-local', 'ci-status', 'ci-watch']) {
     assert.ok(names.includes(required), `缺少动作：${required}`)
   }
 })
