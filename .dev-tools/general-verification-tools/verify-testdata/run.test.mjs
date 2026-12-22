@@ -93,7 +93,7 @@ test('assertHealthPayload 校验 ok、time 与 dataDir', () => {
   assert.throws(() => assertHealthPayload({ ...health, time: '' }), /time 必须/u)
   assert.throws(
     () => assertHealthPayload({ ...health, dataDir: path.join(os.tmpdir(), 'other') }, EXPECTED_DATA_DIR),
-    /dataDir 与租约目录不一致/u,
+    /dataDir 与隔离目录不一致/u,
   )
   assert.throws(() => assertHealthPayload(null), /不是对象/u)
 })

@@ -223,4 +223,4 @@ node --test ".dev-tools/eucli-testdata/tests/**/*.test.mjs" ".dev-tools/general-
 node .dev-tools/general-verification-tools/verify-testdata/run.mjs
 ```
 
-单测覆盖受保护路径守卫、完整生命周期（`fresh` / `reset` / `append` / `clean` / 失败回滚）、逐字节确定性、非生成器目录拒绝、版本不匹配拒绝、`standaloneRaw` 约束、预设展开与叠加去重、各主题产物合法性（含 PNG 文件头）与 CLI 退出码（`0` / `1` / `2`）；`verify-testdata` 覆盖真实 `eucli-inst` 租约、真实侧车 IPC、真实开发收藏桥接、冻结样本反证与 `clean` 安全回收。
+单测覆盖受保护路径守卫、完整生命周期（`fresh` / `reset` / `append` / `clean` / 失败回滚）、逐字节确定性、非生成器目录拒绝、版本不匹配拒绝、`standaloneRaw` 约束、预设展开与叠加去重、各主题产物合法性（含 PNG 文件头）与 CLI 退出码（`0` / `1` / `2`）；`verify-testdata` 覆盖仓内自隔离会话、真实侧车 IPC、真实开发收藏桥接、冻结样本反证与 `clean` 安全回收。

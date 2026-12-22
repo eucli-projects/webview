@@ -2,7 +2,7 @@
 
 # verify-ui-property：界面级随机属性探索
 
-以 `launch/eucli-inst.toml` 为唯一运行清单，在 eucli-inst 租约内拉起真实 Go 侧车与 Vite 开发服务器，再用无头 `playwright-cli` 以确定性伪随机序列连续执行多步真实界面交互，逐步校验硬不变量。
+零外部工具依赖：基于仓内自隔离会话（`.dev-tools/common/localinst`）与原生 CDP，在临时隔离目录内拉起真实 Go 侧车与 Vite 开发服务器，用无头 Chromium/Edge 以确定性 Mulberry32 伪随机序列连续执行多步真实界面交互，逐步校验硬不变量。
 
 ## 用法
 
@@ -12,11 +12,8 @@ node .dev-tools/general-verification-tools/verify-ui-property/run.mjs [--seed <s
 
 - `--seed`：伪随机种子，默认 `20261210`。动作序列只由种子与 Mulberry32 决定，可稳定复现；
 - `--steps`：随机交互步数，默认 `24`，允许范围 `1..500`；
-- `--backend-exe`：复用已编译的 Go 侧车；缺省时在 `os.tmpdir()` 现场执行 `go -C backend-go build` 编译最新侧车，并在 `finally` 清理；
-- 非法参数立即以非 0 退出；
-- 需要干净的 Git 工作树：清单声明了 `[protect] git_clean = true`。
-
-外层经 `eucli-inst run --manifest launch/eucli-inst.toml --var backend_exe=... -- node <本脚本> --inner --seed <seed> --steps <steps>` 托管；内层由 eucli-inst 注入 `EUCLI_INST_*` 环境变量，在 `EUCLI_INST_EVIDENCE_DIR` 内工作。
+- `--backend-exe`：复用已编译的 Go 侧车；缺省时在临时隔离会话内现场执行 `go -C backend-go build` 编译最新侧车，并在结束后自动清理；
+- 非法参数立即以非 0 退出。
 
 ## 动作空间
 
@@ -43,10 +40,10 @@ node .dev-tools/general-verification-tools/verify-ui-property/run.mjs [--seed <s
 
 ## 证据与故障复现
 
-每次运行都会在租约证据目录写出 `verify-ui-property.report.json`：
+每次运行都会在隔离证据目录写出 `verify-ui-property.report.json`：
 
 - 通过时：`ok: true`、`seed`、`steps`、完整的逐步 `trace`，并留存终态截图 `ui-property-final.png`（大于 1KB）；
-- 失败时：立即截取故障截图 `ui-property-failure.png`，报告包含 `seed`、`failedStep`、完整 `trace` 与 `reproduceCommand`，同时向 stderr 打印可直接复现的命令并以非 0 退出。
+- 失败时：立即截取故障截图 `ui-property-failure.png` 并保留证据目录，报告包含 `seed`、`failedStep`、完整 `trace` 与 `reproduceCommand`，同时向 stderr 打印可直接复现的命令并以非 0 退出。
 
 复现失败序列：
 
@@ -54,4 +51,4 @@ node .dev-tools/general-verification-tools/verify-ui-property/run.mjs [--seed <s
 node .dev-tools/general-verification-tools/verify-ui-property/run.mjs --seed <报告中的 seed> --steps <报告中的 steps>
 ```
 
-外层结束后核验 `protect: clean`、`eucli-inst ls --json` 中本次租约已回收，以及终态截图与报告文件。所有等待均为条件轮询，不使用盲目休眠。
+结束后硬核验：全部被跟踪端口已关闭、哨兵用户主目录零写入、源码工作区零变更。所有等待均为条件轮询，不使用盲目休眠。

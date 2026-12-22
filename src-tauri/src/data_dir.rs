@@ -98,6 +98,9 @@ pub(crate) fn save_data_dir(
 }
 
 pub(crate) fn pending_browser_data_dir(app: &tauri::AppHandle) -> Result<Option<PathBuf>, String> {
+    if crate::launch_config::current().data_dir_override().is_some() {
+        return Ok(None);
+    }
     Ok(load_settings(app)?
         .pending_browser_data_dir
         .map(PathBuf::from)
@@ -105,6 +108,9 @@ pub(crate) fn pending_browser_data_dir(app: &tauri::AppHandle) -> Result<Option<
 }
 
 pub(crate) fn clear_pending_browser_data_dir(app: &tauri::AppHandle) -> Result<(), String> {
+    if crate::launch_config::current().data_dir_override().is_some() {
+        return Ok(());
+    }
     let config_path = settings_path(app)?;
     clear_pending_browser_data_dir_at(&config_path)
 }

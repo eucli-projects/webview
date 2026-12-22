@@ -145,10 +145,38 @@ pub(crate) fn parse_fw_args() -> FwArgs {
     fw
 }
 
-/// 用配置里的 main 窗口定义创建主窗口，并统一附加浏览器数据目录。
+/// 合并默认空间 WebView2 的额外浏览器参数，按需注入 `--remote-debugging-port`。
+///
+/// 主窗口与默认浏览空间窗口共享同一 WebView2 用户数据目录，须共用同一合并规则，
+/// 避免同目录环境参数不一致触发 WebView2 状态冲突。
+pub(crate) fn merge_additional_browser_args(
+    base: Option<&str>,
+    cdp_port: Option<u16>,
+) -> Option<String> {
+    let mut parts: Vec<String> = base
+        .unwrap_or("")
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    #[cfg(windows)]
+    if let Some(port) = cdp_port {
+        parts.retain(|arg| !arg.starts_with("--remote-debugging-port="));
+        parts.push(format!("--remote-debugging-port={port}"));
+    }
+    #[cfg(not(windows))]
+    let _ = cdp_port;
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(" "))
+    }
+}
+
+/// 用配置里的 main 窗口定义创建主窗口，并统一附加浏览器数据目录与可选远程调试端口。
 pub(crate) fn create_main_window(
     app: &tauri::AppHandle,
     data_directory: Option<&Path>,
+    cdp_port: Option<u16>,
 ) -> Result<WebviewWindow, String> {
     let window_config = app
         .config()
@@ -162,6 +190,11 @@ pub(crate) fn create_main_window(
         .map_err(|e| format!("构建主窗口失败: {e}"))?;
     if let Some(data_directory) = data_directory {
         builder = builder.data_directory(data_directory.to_path_buf());
+    }
+    if let Some(args) =
+        merge_additional_browser_args(window_config.additional_browser_args.as_deref(), cdp_port)
+    {
+        builder = builder.additional_browser_args(&args);
     }
     builder.build().map_err(|e| format!("创建主窗口失败: {e}"))
 }
@@ -726,4 +759,32 @@ fn write_stdout_json_line(value: serde_json::Value) {
     let mut out = std::io::stdout();
     let _ = writeln!(out, "{}", value);
     let _ = out.flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merge_additional_browser_args;
+
+    #[test]
+    fn merges_cdp_port_into_additional_browser_args() {
+        assert_eq!(merge_additional_browser_args(None, None), None);
+        assert_eq!(
+            merge_additional_browser_args(Some("--disable-features=foo"), None),
+            Some("--disable-features=foo".to_string())
+        );
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                merge_additional_browser_args(None, Some(19222)),
+                Some("--remote-debugging-port=19222".to_string())
+            );
+            assert_eq!(
+                merge_additional_browser_args(
+                    Some("--disable-features=foo --remote-debugging-port=10064"),
+                    Some(19223)
+                ),
+                Some("--disable-features=foo --remote-debugging-port=19223".to_string())
+            );
+        }
+    }
 }
