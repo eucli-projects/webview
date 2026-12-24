@@ -81,4 +81,4 @@ eucli-run run webview verify-all-local
 
 封装统一由仓库内置零依赖执行器 `scripts/run-eucli-actions.mjs` 驱动：只按动作名从 `eucli-run.json` 取值串行执行，支持嵌套调用并阻止循环引用，失败立即透传退出码，本地与 Windows 云端 CI 共享同一套动作入口。
 
-<!-- edm-dep: eucli-run.json @ f99ef0ea2221 -->
+<!-- edm-dep: eucli-run.json @ 8809d7bca1c7 -->
