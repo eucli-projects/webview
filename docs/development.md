@@ -24,8 +24,8 @@ pnpm run apps:version:check  # 校验版本号一致性
 | 命令 | 用途 |
 | --- | --- |
 | `node scripts/run-eucli-actions.mjs --list` | 查看全部可用动作名 |
-| `node scripts/run-eucli-actions.mjs verify-static` | 静态门禁：TS/ESLint/Go Lint/Clippy + 密钥扫描 + 版本一致性 |
-| `node scripts/run-eucli-actions.mjs verify-unit` | 全量单测与属性测试（构建脚本、Vitest、界面脚本、Go、Rust、属性、工具、隔离、`ci-route` 与 `dev-preview` 自测） |
+| `node scripts/run-eucli-actions.mjs verify-static` | 静态门禁：TS/ESLint/Go Lint/Clippy + 密钥扫描 + 文档一跳门禁 + 版本一致性 |
+| `node scripts/run-eucli-actions.mjs verify-unit` | 全量单测与属性测试（构建脚本、Vitest、界面脚本、Go、Rust、属性、密钥扫描、文档体检、测试数据、隔离、`ci-route` 与 `dev-preview` 自测） |
 | `node scripts/run-eucli-actions.mjs dev-preview` | 一键拉起本地隔离桌面预览实例（自动灌数与分配 CDP 端口） |
 | `node scripts/run-eucli-actions.mjs package` | 正式编译并装配 Windows 商店基础成品包（zip） |
 | `node scripts/run-eucli-actions.mjs verify-instances` | 默认路由到云端 CI 执行全量真机实例验收（未提交/未推送时拦截并提示） |
@@ -50,7 +50,7 @@ pnpm run apps:version:check  # 校验版本号一致性
 
 仓库通过 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 GitHub Actions `windows-latest` 上运行全栈云端验证（直接调用 `node scripts/run-eucli-actions.mjs`）：
 
-- **云端自动执行**：`verify-static`（静态检查、密钥扫描、版本校验）→ `verify-unit`（全量单测、属性测试、隔离库与 `ci-route` 路由单测）→ `package`（Windows 正式编译、元数据核验与成品 zip 打包）→ `verify-instances-local`（`runner.os == 'Windows'`，双实例自隔离自检、测试数据真机、原生 CDP 界面快检/属性探索、静默桌面实机验收，避免触发 `ci-route` 防递归守卫）→ 上传 14 天构建产物。
+- **云端自动执行**：`verify-static`（静态检查、密钥扫描、文档一跳门禁、版本校验）→ `verify-unit`（全量单测、属性测试、`atom-test-doc-check`、隔离库与 `ci-route` 路由单测）→ `package`（Windows 正式编译、元数据核验与成品 zip 打包）→ `verify-instances-local`（`runner.os == 'Windows'`，双实例自隔离自检、测试数据真机、原生 CDP 界面快检/属性探索、静默桌面实机验收，避免触发 `ci-route` 防递归守卫）→ 上传 14 天构建产物。同时由独立轻量工作流 [`.github/workflows/doc-check.yml`](../.github/workflows/doc-check.yml) 调用 `eucli-doc-manager` 共享可复用工作流在十余秒内完成严格文档体检（纯 `**/*.md` 文档变更自动跳过重型 `ci.yml`）。
 - **零外部托管依赖**：全部真机与界面验证已迁至仓内自隔离会话（`.dev-tools/common/localinst`）与原生 CDP，可在本地与 GitHub Actions `windows-latest` 直接无依赖运行。
 
 推荐日常协作流程：
