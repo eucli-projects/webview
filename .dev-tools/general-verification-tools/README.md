@@ -24,7 +24,7 @@
 | 封装 | 串行动作 | 用途 |
 | --- | --- | --- |
 | `verify-static` | `atom-static-lint` → `atom-secret-scan` → `atom-version-check` | 静态检查、密钥扫描与版本一致性 |
-| `verify-unit` | `atom-test-build` → `atom-test-unit` → `atom-test-ui-scripts` → `atom-test-go` → `atom-test-rust` → `atom-test-property` → `atom-test-secret-scan` → `atom-test-testdata` → `atom-test-localinst` → `atom-test-ci-route` | 构建期测试、Vitest 单测、界面脚本单测、Go 单测、Rust 单测、属性测试、密钥扫描、测试数据、隔离库与 `ci-route` 路由单测 |
+| `verify-unit` | `atom-test-build` → `atom-test-unit` → `atom-test-ui-scripts` → `atom-test-go` → `atom-test-rust` → `atom-test-property` → `atom-test-secret-scan` → `atom-test-testdata` → `atom-test-localinst` → `atom-test-ci-route` → `atom-test-dev-preview` | 构建期测试、Vitest 单测、界面脚本单测、Go 单测、Rust 单测、属性测试、密钥扫描、测试数据、隔离库、`ci-route` 路由与 `dev-preview` 离线单测 |
 | `verify-ui-fast` | `atom-ui-light` → `atom-ui-property` | 界面快速回归：轻量快检档 + 随机属性探索 |
 | `verify-instances` | `ci-route`（默认路由至云端 CI） | 默认接管/触发云端 CI 全量自隔离真机验证 |
 | `verify-instances-local` | `atom-verify-isolation` → `atom-inst-testdata` → `verify-ui-fast` → `atom-desktop-silent` | 本机兜底与 Windows 云端 CI `package` 后实际执行的自隔离真机验证 |
@@ -78,4 +78,4 @@ eucli-run run webview verify-all-local
 
 封装统一由仓库内置零依赖执行器 `scripts/run-eucli-actions.mjs` 驱动：只按动作名从 `eucli-run.json` 取值串行执行，支持嵌套调用并阻止循环引用，失败立即透传退出码，本地与 Windows 云端 CI 共享同一套动作入口。
 
-<!-- edm-dep: eucli-run.json @ 45c4995c1985 -->
+<!-- edm-dep: eucli-run.json @ f99ef0ea2221 -->
