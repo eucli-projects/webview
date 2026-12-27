@@ -40,5 +40,5 @@ go -C .dev-tools run ./cmd/run-actions --root .. atom-test-app-plugins
 ```
 
 <!-- edm-dep: .dev-tools/dev-preview/args.mjs @ f99ef0ea2221 -->
-<!-- edm-dep: .dev-tools/dev-preview/run.mjs @ f99ef0ea2221 -->
-<!-- edm-dep: .dev-tools/dev-preview/runner.mjs @ f99ef0ea2221 -->
+<!-- edm-dep: .dev-tools/dev-preview/run.mjs @ f2f810f81f02 -->
+<!-- edm-dep: .dev-tools/dev-preview/runner.mjs @ f2f810f81f02 -->
