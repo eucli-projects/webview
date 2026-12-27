@@ -38,10 +38,10 @@
 
 ## 仓内自隔离验证
 
-仓内提供零外部依赖的公共隔离运行时（`.dev-tools/common/localinst/`）与验证原子：
+仓内提供零外部依赖的公共隔离运行时（`.dev-tools/common/node-cdp/` 与纯 Go `.dev-tools/common/localinst/`）与验证原子：
 
-- [`verify-isolation`](../.dev-tools/general-verification-tools/verify-isolation/README.md)：双实例并发、目录锁冲突、端口冲突、参数优先级、停机清零与哨兵零越界；
-- [`verify-testdata`](../.dev-tools/general-verification-tools/verify-testdata/README.md)：测试数据生成器真机端到端验收；
+- [`verify-app-isolation`](../.dev-tools/general-verification-tools/verify-app-isolation/README.md)：真实侧车与桌面双实例并发、目录锁冲突、端口冲突、参数优先级、停机清零与哨兵零越界；
+- [`verify-app-testdata`](../.dev-tools/general-verification-tools/verify-app-testdata/README.md)：双端测试数据生成器真机端到端验收；
 - [`verify-ui-light`](../.dev-tools/general-verification-tools/verify-ui-light/README.md) / [`verify-ui-property`](../.dev-tools/general-verification-tools/verify-ui-property/README.md)：原生 CDP 轻量快检与随机属性探索；
 - [`verify-desktop-silent`](../.dev-tools/general-verification-tools/verify-desktop-silent/README.md)：真机静默隐藏窗口与原生 CDP 全栈验收。
 

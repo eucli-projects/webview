@@ -1,8 +1,8 @@
-> 归属：[长期验证原子](../README.md)
+> 归属：[应用验证插件](../README.md)
 
 # verify-ui-property：界面级随机属性探索
 
-零外部工具依赖：基于仓内自隔离会话（`.dev-tools/common/localinst`）与原生 CDP，在临时隔离目录内拉起真实 Go 侧车与 Vite 开发服务器，用无头 Chromium/Edge 以确定性 Mulberry32 伪随机序列连续执行多步真实界面交互，逐步校验硬不变量。
+零外部工具依赖：基于仓内自隔离会话（`.dev-tools/common/node-cdp`）与原生 CDP，在临时隔离目录内拉起真实 Go 侧车与 Vite 开发服务器，用无头 Chromium/Edge 以确定性 Mulberry32 伪随机序列连续执行多步真实界面交互，逐步校验硬不变量。
 
 ## 用法
 
