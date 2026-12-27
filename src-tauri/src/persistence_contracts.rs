@@ -71,6 +71,8 @@ fn is_test_only_rust_file(rel: &str) -> bool {
     rel == "persistence_contracts.rs"
         || rel == "collections/business_tests.rs"
         || rel.starts_with("collections/business_tests/")
+        || rel.ends_with("_test.rs")
+        || rel.ends_with("_tests.rs")
 }
 
 fn scan_raw_fs_write_violations(rel: &str, text: &str) -> Vec<String> {

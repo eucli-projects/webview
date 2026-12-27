@@ -1,4 +1,3 @@
-import * as React from 'react'
 import { Alert, Button, CircularProgress, Stack, Typography } from '@mui/material'
 import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded'
 import type { DataDirStatus, Phase } from './types'

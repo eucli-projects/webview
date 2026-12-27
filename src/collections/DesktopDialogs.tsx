@@ -1,4 +1,3 @@
-import * as React from 'react'
 import ImageRoundedIcon from '@mui/icons-material/ImageRounded'
 import ContentPasteRoundedIcon from '@mui/icons-material/ContentPasteRounded'
 import RestartAltRoundedIcon from '@mui/icons-material/RestartAltRounded'

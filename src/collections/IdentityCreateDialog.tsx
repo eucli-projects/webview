@@ -1,4 +1,3 @@
-import * as React from 'react'
 import { Box, Button, Dialog, DialogContent, Stack, TextField, Typography } from '@mui/material'
 
 export function IdentityCreateDialog(props: {
