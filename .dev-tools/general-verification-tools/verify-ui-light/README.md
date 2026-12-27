@@ -1,8 +1,8 @@
-> 归属：[长期验证原子](../README.md)
+> 归属：[应用验证插件](../README.md)
 
 # verify-ui-light：轻量快检档界面验收
 
-零外部工具依赖：基于仓内自隔离会话（`.dev-tools/common/localinst`）与原生 CDP，在临时隔离目录内拉起真实 Go 侧车与 Vite 开发服务器（含独立 Vite 缓存目录），用无头 Chromium/Edge 驱动真实页面完成核心交互与持久化回环。
+零外部工具依赖：基于仓内自隔离会话（`.dev-tools/common/node-cdp`）与原生 CDP，在临时隔离目录内拉起真实 Go 侧车与 Vite 开发服务器（含独立 Vite 缓存目录），用无头 Chromium/Edge 驱动真实页面完成核心交互与持久化回环。
 
 ## 用法
 

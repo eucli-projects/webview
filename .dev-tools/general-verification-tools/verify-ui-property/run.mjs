@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   KEY_MAP,
   addInitScript,
@@ -27,7 +27,7 @@ import {
   setViewport,
   waitForCondition,
   waitForPageTarget,
-} from '../../common/localinst/index.mjs'
+} from '../../common/node-cdp/index.mjs'
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 // 从 .dev-tools/general-verification-tools/verify-ui-property/ 上溯 3 级即仓库根。
@@ -46,6 +46,7 @@ const FINAL_SCREENSHOT_NAME = 'ui-property-final.png'
 const FAILURE_SCREENSHOT_NAME = 'ui-property-failure.png'
 const MIN_SCREENSHOT_BYTES = 1024
 const DEV_ENDPOINT_TIMEOUT_MS = 60000
+const DEV_ENDPOINT_REQUEST_TIMEOUT_MS = 5000
 const SEARCH_INPUT_SELECTOR = 'input[placeholder="按名称或网址搜索"]'
 
 function log(message) {
@@ -86,7 +87,7 @@ function usageText() {
   ].join('\n')
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv = []) {
   const options = { seed: DEFAULT_SEED, steps: DEFAULT_STEPS, backendExe: '', help: false }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
@@ -144,7 +145,7 @@ async function waitForDevEndpoint(webPort, harnessProc) {
       }
       let response
       try {
-        response = await fetch(endpointUrl, { signal: AbortSignal.timeout(5000) })
+        response = await fetch(endpointUrl, { signal: AbortSignal.timeout(DEV_ENDPOINT_REQUEST_TIMEOUT_MS) })
       } catch {
         return null
       }
@@ -160,7 +161,7 @@ async function waitForDevEndpoint(webPort, harnessProc) {
 }
 
 // 确定性伪随机：Mulberry32，全程不使用时钟或 Math.random()。
-function mulberry32(seedValue) {
+export function mulberry32(seedValue) {
   let state = seedValue >>> 0
   return function nextRandom() {
     state = (state + 0x6D2B79F5) >>> 0
@@ -570,11 +571,17 @@ async function main(argv) {
   return runVerification(options)
 }
 
-main(process.argv.slice(2))
-  .then((code) => {
-    process.exitCode = code
-  })
-  .catch((error) => {
-    process.stderr.write(`[verify-ui-property] 错误：${errorText(error)}\n`)
-    process.exitCode = 1
-  })
+const isDirectRun =
+  process.argv[1] !== undefined &&
+  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
+
+if (isDirectRun) {
+  main(process.argv.slice(2))
+    .then((code) => {
+      process.exitCode = code
+    })
+    .catch((error) => {
+      process.stderr.write(`[verify-ui-property] 错误：${errorText(error)}\n`)
+      process.exitCode = 1
+    })
+}

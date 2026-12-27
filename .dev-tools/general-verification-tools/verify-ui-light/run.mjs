@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   addInitScript,
   attachPageTarget,
@@ -25,7 +25,7 @@ import {
   setViewport,
   waitForCondition,
   waitForPageTarget,
-} from '../../common/localinst/index.mjs'
+} from '../../common/node-cdp/index.mjs'
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 // 从 .dev-tools/general-verification-tools/verify-ui-light/ 上溯 3 级即仓库根。
@@ -38,6 +38,7 @@ const SCREENSHOT_NAME = 'ui-light-verified.png'
 const REPORT_NAME = 'verify-ui-light.report.json'
 const MIN_SCREENSHOT_BYTES = 1024
 const DEV_ENDPOINT_TIMEOUT_MS = 60000
+const DEV_ENDPOINT_REQUEST_TIMEOUT_MS = 5000
 const BACKEND_HEALTH_TIMEOUT_MS = 15000
 
 const HELP_TEXT = `轻量快检档界面自动化验收（verify-ui-light）
@@ -58,7 +59,7 @@ function errorText(error) {
   return String(error?.message || error || '未知错误')
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv = []) {
   const options = { backendExe: '', help: false }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
@@ -102,7 +103,7 @@ async function waitForDevEndpoint(webPort, dataDir, harnessProc) {
       }
       let response
       try {
-        response = await fetch(endpointUrl, { signal: AbortSignal.timeout(5000) })
+        response = await fetch(endpointUrl, { signal: AbortSignal.timeout(DEV_ENDPOINT_REQUEST_TIMEOUT_MS) })
       } catch {
         return null
       }
@@ -486,11 +487,17 @@ async function main(argv) {
   return runVerification(options)
 }
 
-main(process.argv.slice(2))
-  .then((code) => {
-    process.exitCode = code
-  })
-  .catch((error) => {
-    process.stderr.write(`[verify-ui-light] 错误：${errorText(error)}\n`)
-    process.exitCode = 1
-  })
+const isDirectRun =
+  process.argv[1] !== undefined &&
+  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
+
+if (isDirectRun) {
+  main(process.argv.slice(2))
+    .then((code) => {
+      process.exitCode = code
+    })
+    .catch((error) => {
+      process.stderr.write(`[verify-ui-light] 错误：${errorText(error)}\n`)
+      process.exitCode = 1
+    })
+}

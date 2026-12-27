@@ -1,8 +1,8 @@
-> 归属：[长期验证原子](../README.md)
+> 归属：[应用验证插件](../README.md)
 
 # verify-desktop-silent：完整静默实机档验收
 
-零外部工具依赖：基于仓内自隔离会话（`.dev-tools/common/localinst`）与原生 CDP，把已装配桌面包复制到临时隔离目录，直接通过 CLI 参数（`--instance` / `--data-dir` / `--cdp-port` / `--fw-launched --fw-action hide`）静默启动真实 `webview.exe`，并接入 WebView2 远程调试端口完成全栈验收。
+零外部工具依赖：基于仓内自隔离会话（`.dev-tools/common/node-cdp`）与原生 CDP，把已装配桌面包复制到临时隔离目录，直接通过 CLI 参数（`--instance` / `--data-dir` / `--cdp-port` / `--fw-launched --fw-action hide`）静默启动真实 `webview.exe`，并接入 WebView2 远程调试端口完成全栈验收。
 
 ## 用法
 
