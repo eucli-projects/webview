@@ -71,4 +71,4 @@ gh run watch --interval 30 --exit-status
 
 <!-- edm-dep: package.json @ 07aa07e72c02 -->
 <!-- edm-dep: fw-app.json @ 9cf09f299151 -->
-<!-- edm-dep: eucli-run.json @ 4a3759cd80a6 -->
+<!-- edm-dep: eucli-run.json @ 7bd7cf143d26 -->
