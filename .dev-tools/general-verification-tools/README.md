@@ -19,9 +19,10 @@
 
 底层原子统一由仓根 `eucli-run.json` 的 `atom-*` 动作声明，通过纯 Go 动作执行器 `go -C .dev-tools run ./cmd/run-actions --root .. <动作名>` 或 `eucli-run` 驱动（本地与云端 CI 共享同一入口）：
 
-| 封装 | 串行动作 | 用途 |
+| 封装 | 编排动作 | 用途 |
 | --- | --- | --- |
-| `verify-static` | `atom-static-lint` → `atom-app-lint` → `atom-secret-scan` → `atom-doc-check` → `atom-verify-ssot` → `atom-verify-lint-baseline` → `atom-verify-timeout-baseline` → `atom-test-system` → `atom-version-check` | 全栈静态检查、密钥扫描、文档一跳门禁、单一事实源、Lint/超时基线、体系元自检与版本一致性 |
+| `verify-static-readonly` | `--parallel`：`atom-static-lint` / `atom-secret-scan` / `atom-doc-check` / `atom-verify-ssot` / `atom-verify-lint-baseline` / `atom-verify-timeout-baseline` / `atom-test-system` / `atom-version-check` | 只读静态门禁有界并发组（Go 静态检查、密钥扫描、文档一跳门禁、单一事实源、Lint/超时基线、体系元自检与版本一致性） |
+| `verify-static` | `verify-static-readonly` → `atom-app-lint` | 全栈静态门禁：先并发跑完只读门禁，再串行执行含临时占位清理的前端/Rust 检查 |
 | `verify-unit` | `atom-test-devtools` → `atom-test-go` → `atom-test-rust` → `atom-test-build` → `atom-test-unit` → `atom-test-ui-scripts` → `atom-test-property` → `atom-test-app-plugins` | 纯 Go 底座、Go 侧车、Rust、构建脚本、Vitest 单测与治理棘轮、界面脚本、属性测试与应用插件全量单测 |
 | `verify-ui-fast` | `atom-ui-light` → `atom-ui-property` | 界面快速回归：轻量快检档 + 随机属性探索 |
 | `verify-fast` | `verify-static` → `verify-unit` | 本地快速全检：静态门禁 + 全量离线单测与属性测试 |
@@ -36,4 +37,4 @@
 go -C .dev-tools run ./cmd/run-actions --root .. atom-test-app-plugins
 ```
 
-<!-- edm-dep: eucli-run.json @ f2f810f81f02 -->
+<!-- edm-dep: eucli-run.json @ 7bd7cf143d26 -->
