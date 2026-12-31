@@ -611,4 +611,57 @@ describe('unified drag state machine', () => {
       expect(commit.placements).toContainEqual({ id: 'inB', layout: { x: 0, y: 0 } })
     }
   })
+
+  it('restores origin container cleanly when Ctrl-dropping or hover-reentering the source container after extract', () => {
+    const folderA = makeContainer('fa', { x: 0, y: 0 })
+    const insideA = makeItem('inA', { containerId: 'fa', containerLayout: { x: 0, y: 0 } })
+    const insideA2 = makeItem('inA2', { containerId: 'fa', containerLayout: { x: 1, y: 0 } })
+    const desktop = makeDesktopSurface([
+      { kind: 'container', id: 'fa', name: folderA.name, layout: folderA.layout, container: folderA },
+    ])
+    const containerA = makeContainerSurface('fa', [insideA, insideA2])
+    const source: UnifiedDragSource = {
+      surface: 'container',
+      containerId: 'fa',
+      item: insideA,
+      originLayout: { x: 0, y: 0 },
+    }
+
+    const start = createInitialUnifiedDragState(source, { ratioX: 0.5, ratioY: 0.5 }, cellCenter(containerA, { x: 0, y: 0 }), false, desktop, containerA)
+    const extracted = advanceUnifiedDragState(start, {
+      pointer: { clientX: containerA.panelRect.left - (CONTAINER_EXIT_HYSTERESIS_PX + 10), clientY: 200 },
+      ctrlKey: true,
+      desktopSurface: desktop,
+      containerSurface: containerA,
+    })
+
+    // Ctrl-hover directly over origin folder icon -> releasing restores origin folder cleanly
+    const hoverOrigin = advanceUnifiedDragState(extracted.state, {
+      pointer: cellCenter(desktop, { x: 0, y: 0 }),
+      ctrlKey: true,
+      desktopSurface: desktop,
+      containerSurface: null,
+    })
+    expect(resolveUnifiedDragCommit(hoverOrigin.state, desktop, null)).toEqual({
+      kind: 'none',
+      closeHoverContainer: false,
+      restoreOriginContainerId: 'fa',
+    })
+
+    // Dwell re-opening origin folder clears extractedFromContainerId and commits as internal move
+    const reopenedOrigin = applyHoverOpenTransition(hoverOrigin.state, 'fa', cellCenter(containerA, { x: 2, y: 0 }), null, containerA)
+    expect(reopenedOrigin.extractedFromContainerId).toBeNull()
+    const placedBack = advanceUnifiedDragState(reopenedOrigin, {
+      pointer: cellCenter(containerA, { x: 2, y: 0 }),
+      ctrlKey: false,
+      desktopSurface: desktop,
+      containerSurface: containerA,
+    })
+    expect(resolveUnifiedDragCommit(placedBack.state, desktop, containerA)).toEqual({
+      kind: 'container-place-items',
+      containerId: 'fa',
+      movedItemId: null,
+      placements: [{ id: 'inA', layout: { x: 2, y: 0 } }],
+    })
+  })
 })

@@ -446,6 +446,10 @@ export function applyHoverOpenTransition(
     hoverOpenedContainerId: containerId,
     hasEnteredHoverOpenedPanel: hasEntered,
     hoverOpenedIconRect: hoverIconRect,
+    extractedFromContainerId:
+      state.source.surface === 'container' && state.source.containerId === containerId
+        ? null
+        : state.extractedFromContainerId,
     desktopPreviewLayouts: null,
     containerPreviewLayouts: null,
     intent: {
@@ -559,7 +563,7 @@ export function resolveUnifiedDragCommit(
       return { kind: 'none', closeHoverContainer: false, restoreOriginContainerId: null }
     }
     if (source.surface === 'container' && source.containerId === intent.containerId) {
-      return { kind: 'none', closeHoverContainer: false, restoreOriginContainerId: null }
+      return { kind: 'none', closeHoverContainer: false, restoreOriginContainerId: source.containerId }
     }
     return {
       kind: 'container-quick-drop',

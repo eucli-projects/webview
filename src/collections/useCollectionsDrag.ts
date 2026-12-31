@@ -326,6 +326,7 @@ export function useCollectionsDrag(args: CollectionsDragArgs) {
         void liveRef.current.saveItemContainer([commit.itemId], commit.targetContainerId)
         break
       case 'container-create-from-items':
+        if (finalState.source.surface === 'container') liveRef.current.setContainerView(null)
         void liveRef.current.createContainerFromItems(commit.sourceItemId, commit.targetItemId, commit.layout)
         break
       case 'container-place-items':

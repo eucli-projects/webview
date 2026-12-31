@@ -488,11 +488,6 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
     drag.activeDrag.extractedFromContainerId === containerView.id &&
     drag.activeDrag.activeSurface === 'desktop',
   )
-  const containerHiddenItemId = drag.activeDrag?.source.surface === 'container' &&
-    drag.activeDrag.extractedFromContainerId &&
-    containerView?.id === drag.activeDrag.source.containerId
-    ? drag.activeDrag.source.item.id
-    : undefined
   const selectedGroup = doc.groups.find(group => group.id === groupId)
 
   return (
@@ -576,7 +571,6 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
           consumeSuppressedClick={drag.consumeSuppressedClick}
           containerEditorOpen={containerEditorOpen}
           containerForm={containerForm}
-          containerHiddenItemId={containerHiddenItemId}
           containerSoftClosed={containerSoftClosed}
           containerView={containerView}
           contextMenu={contextMenu}

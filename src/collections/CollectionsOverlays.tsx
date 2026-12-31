@@ -44,7 +44,6 @@ export type CollectionsOverlaysProps = {
   confirm: ConfirmState
   containerEditorOpen: boolean
   containerForm: ContainerFormState
-  containerHiddenItemId?: string
   containerSoftClosed: boolean
   containerView: CollectionContainer | null
   contextMenu: ContextMenuState
@@ -140,7 +139,6 @@ export function CollectionsOverlays(props: CollectionsOverlaysProps) {
     confirm,
     containerEditorOpen,
     containerForm,
-    containerHiddenItemId,
     containerSoftClosed,
     containerView,
     contextMenu,
@@ -298,7 +296,6 @@ export function CollectionsOverlays(props: CollectionsOverlaysProps) {
         container={containerView}
         dropTargetActive={containerDropTargetActive}
         doc={doc}
-        hiddenItemId={containerHiddenItemId}
         isClickSuppressed={props.isClickSuppressed}
         onBeginItemDrag={props.onBeginContainerItemDrag}
         onClose={props.onCloseContainerView}

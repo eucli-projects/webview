@@ -15,7 +15,6 @@ type Props = {
   consumeSuppressedClick(key: string): boolean
   dropTargetActive?: boolean
   doc: WorkspaceView
-  hiddenItemId?: string
   isClickSuppressed(): boolean
   onBeginItemDrag(source: Extract<UnifiedDragSource, { surface: 'container' }>, event: React.PointerEvent<HTMLElement>): void
   onClose(): void
@@ -37,8 +36,8 @@ export function ContainerOverlay(props: Props): React.ReactNode {
   const [draftName, setDraftName] = React.useState('')
   const [savingName, setSavingName] = React.useState(false)
   const items = React.useMemo(
-    () => (container ? props.doc.items.filter(item => item.containerId === container.id && item.id !== props.hiddenItemId) : []),
-    [container, props.doc.items, props.hiddenItemId],
+    () => (container ? props.doc.items.filter(item => item.containerId === container.id) : []),
+    [container, props.doc.items],
   )
 
   const requestClose = React.useCallback(() => {
@@ -225,7 +224,7 @@ export function ContainerOverlay(props: Props): React.ReactNode {
         }}
         viewportSx={{ px: { xs: 2.5, sm: 7, lg: 10 }, py: { xs: 3, sm: 6 } }}
       >
-        {items.length || props.dropTargetActive ? (
+        {items.length || props.dropTargetActive || props.softClosed ? (
           <ContainerGridCanvas
             activeDrag={props.activeDrag}
             assetUrl={props.assetUrl}
