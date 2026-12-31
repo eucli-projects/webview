@@ -1,50 +1,110 @@
 import CreateNewFolderRoundedIcon from '@mui/icons-material/CreateNewFolderRounded'
 import Inventory2RoundedIcon from '@mui/icons-material/Inventory2Rounded'
+import OpenWithRoundedIcon from '@mui/icons-material/OpenWithRounded'
 import { Box, Chip, Paper, Stack, Typography, alpha } from '@mui/material'
-import type { ContainerExtractDragState } from './containerExtractDragState'
-import type { DesktopDragState } from './desktopDragState'
+import { draggedItemFromSource, type UnifiedDragState } from './folder-grid/unifiedDragState'
 
 type Props = {
-  containerExtractDrag?: ContainerExtractDragState
-  drag: DesktopDragState
+  drag: UnifiedDragState | null
 }
 
 export function DesktopDragHint(props: Props): React.ReactNode {
-  if (props.containerExtractDrag?.mode === 'container') return <ContainerExtractDragHint />
   const drag = props.drag
   if (!drag) return null
 
-  const intent = drag.dropIntent
-  const isOverlayMode = drag.mode === 'overlay'
-  const isContainerDrop = intent?.kind === 'container'
-  const isCreateDrop = intent?.kind === 'new-container'
-  const title = isContainerDrop ? '松手放入收纳夹' : isCreateDrop ? '松手创建新收纳夹' : isOverlayMode ? 'Ctrl 收纳模式' : '按住 Ctrl 收纳'
-  const description = isContainerDrop
-    ? '收纳夹已展开，松手后这个图标会进入当前收纳夹。'
-    : isCreateDrop
-      ? `松手后会把“${drag.item.name}”和目标图标合并为新收纳夹。`
-      : isOverlayMode
-        ? '拖到收纳夹或另一个图标上方松手，即可完成收纳。'
-        : '普通拖拽只调整位置；按住 Ctrl 拖到收纳夹或图标上才会收纳。'
-  const Icon = isCreateDrop ? CreateNewFolderRoundedIcon : Inventory2RoundedIcon
-  const color = isOverlayMode ? 'primary' : 'warning'
+  const draggedItem = draggedItemFromSource(drag.source)
+  if (!draggedItem) return null
 
-  return <DragHintShell chip="Ctrl" color={color} description={description} icon={<Icon fontSize="small" />} title={title} />
-}
+  const { intent } = drag
+  if (intent.kind === 'desktop-hover-container') {
+    return (
+      <DragHintShell
+        chip="Ctrl"
+        color="primary"
+        icon={<Inventory2RoundedIcon fontSize="small" />}
+        title="松手放入收纳夹"
+        description={`松手直接放入“${intent.containerName}”，停留片刻自动展开定位。`}
+      />
+    )
+  }
 
-function ContainerExtractDragHint() {
+  if (intent.kind === 'desktop-merge-item') {
+    return (
+      <DragHintShell
+        chip="Ctrl"
+        color="primary"
+        icon={<CreateNewFolderRoundedIcon fontSize="small" />}
+        title="松手创建新收纳夹"
+        description={`松手后会把“${draggedItem.name}”和“${intent.targetItemName}”合并为新收纳夹。`}
+      />
+    )
+  }
+
+  if (intent.kind === 'desktop-overlay-empty') {
+    return (
+      <DragHintShell
+        chip="Ctrl"
+        color="primary"
+        icon={<Inventory2RoundedIcon fontSize="small" />}
+        title="Ctrl 收纳模式"
+        description="拖到收纳夹或另一个图标上方松手完成收纳；空白处松手取消。"
+      />
+    )
+  }
+
+  if (intent.kind === 'container-place') {
+    if (drag.hoverOpenedContainerId === intent.containerId) {
+      return (
+        <DragHintShell
+          chip="Drop"
+          color="success"
+          icon={<Inventory2RoundedIcon fontSize="small" />}
+          title="松手放入当前位置"
+          description="收纳夹已展开，松手即可定位放入；拖出面板外自动关闭。"
+        />
+      )
+    }
+    return (
+      <DragHintShell
+        chip="Move"
+        color="info"
+        icon={<OpenWithRoundedIcon fontSize="small" />}
+        title="夹内整理 / 拖出桌面"
+        description="松手自由定位或互换；拖出收纳夹面板外即可移出到桌面。"
+      />
+    )
+  }
+
+  if (drag.extractedFromContainerId) {
+    return (
+      <DragHintShell
+        chip="Move"
+        color="info"
+        icon={<OpenWithRoundedIcon fontSize="small" />}
+        title="松手放到桌面"
+        description="松手移出到当前位置；按住 Ctrl 可直接放入其他收纳夹或合并。"
+      />
+    )
+  }
+
   return (
     <DragHintShell
-      color="info"
+      chip="Ctrl"
+      color="warning"
       icon={<Inventory2RoundedIcon fontSize="small" />}
-      title="拖出收纳夹"
-      chip="Move"
-      description="拖出收纳夹面板后，会切换成普通桌面图标拖拽。"
+      title="按住 Ctrl 收纳"
+      description="普通拖拽自由定位或单格互换；按住 Ctrl 拖到收纳夹或图标上收纳。"
     />
   )
 }
 
-function DragHintShell(props: { chip: string; color: 'info' | 'primary' | 'success' | 'warning'; description: string; icon: React.ReactNode; title: string }) {
+function DragHintShell(props: {
+  chip: string
+  color: 'info' | 'primary' | 'success' | 'warning'
+  description: string
+  icon: React.ReactNode
+  title: string
+}) {
   return (
     <Box
       sx={{

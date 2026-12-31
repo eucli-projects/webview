@@ -124,8 +124,6 @@ const USE_EFFECT_HISTORY_FILES = [
   'src/collections/IdentityDetailDialog.tsx',
   'src/collections/SettingsDialog.tsx',
   'src/collections/VideoSpeedSection.tsx',
-  'src/collections/folder-grid/useMuuriFolderGrid.ts',
-  'src/collections/shared/desktop-grid/drag/dragModifiers.ts',
   'src/collections/useCollectionShortcutNavigation.ts',
   'src/collections/useIdentityRegistry.ts',
   'src/collections/webIconDiscoverySession.ts',
@@ -134,7 +132,6 @@ const USE_EFFECT_HISTORY_FILES = [
 const TIMER_HISTORY_FILES = [
   'src/collections/CollectionsPage.tsx',
   'src/collections/DesktopWallpaperViewEditorDialog.tsx',
-  'src/collections/folder-grid/useMuuriFolderGrid.ts',
 ]
 
 const useEffectHistorySet = new Set(USE_EFFECT_HISTORY_FILES)

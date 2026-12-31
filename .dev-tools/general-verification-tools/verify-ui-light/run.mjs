@@ -294,6 +294,85 @@ async function waitForVisibleText(connection, expectedText, timeoutMs = 15000) {
   )
 }
 
+async function dispatchPointerDrag(connection, fromPoint, toPoint, steps = 6) {
+  await connection.send('Input.dispatchMouseEvent', {
+    type: 'mouseMoved',
+    x: fromPoint.x,
+    y: fromPoint.y,
+    buttons: 0,
+  })
+  await connection.send('Input.dispatchMouseEvent', {
+    type: 'mousePressed',
+    x: fromPoint.x,
+    y: fromPoint.y,
+    button: 'left',
+    buttons: 1,
+    clickCount: 1,
+  })
+  let sawPortalCard = false
+  for (let step = 1; step <= steps; step += 1) {
+    const ratio = step / steps
+    const x = fromPoint.x + (toPoint.x - fromPoint.x) * ratio
+    const y = fromPoint.y + (toPoint.y - fromPoint.y) * ratio
+    await connection.send('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x,
+      y,
+      button: 'left',
+      buttons: 1,
+    })
+    if (!sawPortalCard && step >= 2) {
+      const hasPortal = await evaluate(connection, 'Boolean(document.querySelector("[data-drag-portal-card=\\"true\\"]"))')
+      if (hasPortal === true) sawPortalCard = true
+    }
+  }
+  await connection.send('Input.dispatchMouseEvent', {
+    type: 'mouseReleased',
+    x: toPoint.x,
+    y: toPoint.y,
+    button: 'left',
+    buttons: 0,
+    clickCount: 1,
+  })
+  return { sawPortalCard }
+}
+
+async function readDesktopTileByName(connection, itemName) {
+  return evaluate(
+    connection,
+    `(() => {
+      const tiles = Array.from(document.querySelectorAll('[data-desktop-grid-canvas="true"] [data-entry-key]'))
+      const tile = tiles.find(el => (el.textContent || '').includes(${JSON.stringify(itemName)}))
+      if (!tile) return null
+      const rect = tile.getBoundingClientRect()
+      const canvas = document.querySelector('[data-desktop-grid-canvas="true"]')
+      const canvasRect = canvas ? canvas.getBoundingClientRect() : null
+      return {
+        key: tile.getAttribute('data-entry-key'),
+        x: Number(tile.getAttribute('data-grid-x')),
+        y: Number(tile.getAttribute('data-grid-y')),
+        centerX: rect.left + rect.width / 2,
+        centerY: rect.top + rect.height / 2,
+        width: rect.width,
+        height: rect.height,
+        canvasLeft: canvasRect ? canvasRect.left : 0,
+        canvasTop: canvasRect ? canvasRect.top : 0,
+      }
+    })()`,
+  )
+}
+
+async function waitForTileCoords(connection, itemName, expectedX, expectedY) {
+  return waitForCondition(
+    `图标「${itemName}」落位到 (${expectedX}, ${expectedY})`,
+    async () => {
+      const tile = await readDesktopTileByName(connection, itemName)
+      return tile && tile.x === expectedX && tile.y === expectedY ? tile : null
+    },
+    { timeoutMs: 10000, intervalMs: 100 },
+  )
+}
+
 async function runVerification(options) {
   const session = createSession('webview-ui-light', { repoRoot: REPO_ROOT })
   let browser = null
@@ -308,6 +387,7 @@ async function runVerification(options) {
     topbarReady: false,
     groupCreated: false,
     itemCreated: false,
+    freeGridDragAndSwap: false,
     persistedAfterReload: false,
     consoleErrors: null,
     pageErrors: null,
@@ -399,11 +479,58 @@ async function runVerification(options) {
     await waitForVisibleText(connection, '示例站点')
     checks.itemCreated = true
 
-    // 刷新页面核验持久化回环
+    // 新增第二项网址收藏：次要站点 -> https://example.org（用于验证自由网格落空位与单格互换）
+    await clickButtonInScope(connection, null, '(t) => t === "新增"', '新增')
+    await waitForDialog(connection, true)
+    await fillInputByLabel(connection, '[role="dialog"]', '名称', '次要站点')
+    await fillInputByLabel(connection, '[role="dialog"]', '网址', 'https://example.org')
+    await clickButtonInScope(connection, '[role="dialog"]', '(t) => t === "添加"', '添加')
+    await waitForDialog(connection, false)
+    await waitForVisibleText(connection, '次要站点')
+
+    // 自由网格拖拽 1：将「示例站点」从 (0,0) 拖到空位 (2,1)，断言「次要站点」纹丝不动仍在 (1,0)
+    const primaryInitial = await waitForTileCoords(connection, '示例站点', 0, 0)
+    const secondaryInitial = await waitForTileCoords(connection, '次要站点', 1, 0)
+    const emptyTargetPoint = {
+      x: primaryInitial.centerX + primaryInitial.width * 2,
+      y: primaryInitial.centerY + primaryInitial.height,
+    }
+    const moveDrag = await dispatchPointerDrag(
+      connection,
+      { x: primaryInitial.centerX, y: primaryInitial.centerY },
+      emptyTargetPoint,
+    )
+    if (!moveDrag.sawPortalCard) {
+      throw new Error('桌面拖拽过程中未挂载顶层浮动预览卡片（data-drag-portal-card）')
+    }
+    const primaryMoved = await waitForTileCoords(connection, '示例站点', 2, 1)
+    const secondaryAfterMove = await waitForTileCoords(connection, '次要站点', 1, 0)
+
+    // 自由网格拖拽 2：将「示例站点」从 (2,1) 拖到「次要站点」(1,0)，断言干净 1 对 1 互换
+    const swapDrag = await dispatchPointerDrag(
+      connection,
+      { x: primaryMoved.centerX, y: primaryMoved.centerY },
+      { x: secondaryAfterMove.centerX, y: secondaryAfterMove.centerY },
+    )
+    if (!swapDrag.sawPortalCard) {
+      throw new Error('单格互换拖拽过程中未挂载顶层浮动预览卡片（data-drag-portal-card）')
+    }
+    await waitForTileCoords(connection, '示例站点', 1, 0)
+    await waitForTileCoords(connection, '次要站点', 2, 1)
+    if (secondaryInitial.key === primaryInitial.key) {
+      throw new Error('两项测试图标 key 不应相同')
+    }
+    checks.freeGridDragAndSwap = true
+    log('真机浏览器自由网格落空位与单格互换拖拽回归验收通过')
+
+    // 刷新页面核验持久化回环（含自由网格互换后的真实坐标）
     await reload(connection)
     await waitForPageReady(connection)
     await waitForVisibleText(connection, '示例站点', 30000)
+    await waitForVisibleText(connection, '次要站点', 30000)
     await waitForVisibleText(connection, '烟测分组-01', 30000)
+    await waitForTileCoords(connection, '示例站点', 1, 0)
+    await waitForTileCoords(connection, '次要站点', 2, 1)
     checks.persistedAfterReload = true
 
     const windowErrors = await evaluate(

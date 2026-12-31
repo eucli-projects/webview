@@ -26,19 +26,70 @@ export function folderGridLayoutEquals(a: FolderGridLayout | undefined, b: Folde
 }
 
 export function folderGridSlot(layout: FolderGridLayout, columnCount: number): number {
-  return layout.y * Math.max(1, columnCount) + layout.x
+  return layout.y * Math.max(1, Math.floor(columnCount)) + layout.x
 }
 
 export function folderGridLayoutFromSlot(slot: number, columnCount: number): FolderGridLayout {
-  const columns = Math.max(1, columnCount)
+  const columns = Math.max(1, Math.floor(columnCount))
   const safeSlot = Math.max(0, Math.floor(slot))
   return { x: safeSlot % columns, y: Math.floor(safeSlot / columns) }
 }
 
-function firstFreeLayout(occupiedSlots: Set<number>, startSlot: number, columnCount: number): FolderGridLayout {
-  let slot = Math.max(0, startSlot)
-  while (occupiedSlots.has(slot)) slot += 1
-  return folderGridLayoutFromSlot(slot, columnCount)
+function firstFreeLayout(occupiedSlots: ReadonlySet<number>, startSlot: number, columnCount: number): FolderGridLayout {
+  const columns = Math.max(1, Math.floor(columnCount))
+  const maxSlot = (FOLDER_GRID_MAX_COORD + 1) * columns - 1
+  let slot = Math.max(0, Math.min(maxSlot, Math.floor(startSlot)))
+  while (occupiedSlots.has(slot) && slot < maxSlot) slot += 1
+  if (!occupiedSlots.has(slot)) return folderGridLayoutFromSlot(slot, columns)
+  for (let probe = 0; probe < slot; probe += 1) {
+    if (!occupiedSlots.has(probe)) return folderGridLayoutFromSlot(probe, columns)
+  }
+  return folderGridLayoutFromSlot(slot, columns)
+}
+
+/**
+ * Deterministic nearest-free cell search around `targetLayout`:
+ * expands by Manhattan distance, preferring tighter 8-neighbor ring cells
+ * (smaller Chebyshev distance) and then reading order (y asc, x asc).
+ */
+export function findNearestFreeLayout(
+  occupiedSlots: ReadonlySet<number>,
+  targetLayout: FolderGridLayout,
+  columnCount: number,
+): FolderGridLayout {
+  const columns = Math.max(1, Math.floor(columnCount))
+  const target = normalizeFolderGridLayout(targetLayout, columns)
+  if (!occupiedSlots.has(folderGridSlot(target, columns))) return target
+
+  const maxDistance = Math.min(FOLDER_GRID_MAX_COORD + columns, occupiedSlots.size + columns + 4)
+  for (let distance = 1; distance <= maxDistance; distance += 1) {
+    let best: { x: number; y: number; chebyshev: number } | null = null
+    const minDx = Math.max(-distance, -target.x)
+    const maxDx = Math.min(distance, columns - 1 - target.x)
+
+    for (let dx = minDx; dx <= maxDx; dx += 1) {
+      const absDy = distance - Math.abs(dx)
+      const x = target.x + dx
+      const chebyshev = Math.max(Math.abs(dx), absDy)
+      const candidateYs = absDy === 0 ? [target.y] : [target.y - absDy, target.y + absDy]
+
+      for (const y of candidateYs) {
+        if (y < 0 || y > FOLDER_GRID_MAX_COORD) continue
+        if (occupiedSlots.has(y * columns + x)) continue
+        if (
+          !best ||
+          chebyshev < best.chebyshev ||
+          (chebyshev === best.chebyshev && (y < best.y || (y === best.y && x < best.x)))
+        ) {
+          best = { x, y, chebyshev }
+        }
+      }
+    }
+
+    if (best) return { x: best.x, y: best.y }
+  }
+
+  return firstFreeLayout(occupiedSlots, 0, columns)
 }
 
 export function buildFolderGridLayoutMap(items: FolderGridLayoutSource[], columnCount: number): FolderGridLayoutMap {
@@ -67,6 +118,13 @@ export function buildFolderGridLayoutMap(items: FolderGridLayoutSource[], column
   return layoutMap
 }
 
+/**
+ * Free-grid single-slot placement & swap:
+ * - Empty target cell: only `activeId` moves; zero other items move.
+ * - Existing `activeId` -> occupied cell: exact 1-to-1 swap with occupant; zero neighbors shift.
+ * - External `activeId` (no origin in `baseLayouts`) -> occupied cell: `activeId` takes the cell
+ *   and only the single displaced occupant steps to `findNearestFreeLayout`.
+ */
 export function resolveFolderGridDragLayout(
   items: FolderGridLayoutSource[],
   baseLayouts: FolderGridLayoutMap,
@@ -74,35 +132,65 @@ export function resolveFolderGridDragLayout(
   targetLayout: FolderGridLayout,
   columnCount: number,
 ): FolderGridLayoutMap {
-  const activeLayout = normalizeFolderGridLayout(targetLayout, columnCount)
-  const activeSlot = folderGridSlot(activeLayout, columnCount)
-  const occupiedSlots = new Set<number>([activeSlot])
-  const nextLayouts: FolderGridLayoutMap = new Map([[activeId, activeLayout]])
+  const columns = Math.max(1, Math.floor(columnCount))
+  const activeTarget = normalizeFolderGridLayout(targetLayout, columns)
+  const originRaw = baseLayouts.get(activeId)
+  const originLayout = originRaw ? normalizeFolderGridLayout(originRaw, columns) : undefined
 
-  items
-    .filter(item => item.id !== activeId)
-    .map((item, index) => {
-      const layout = baseLayouts.get(item.id) || folderGridLayoutFromSlot(index, columnCount)
-      return { item, index, slot: folderGridSlot(layout, columnCount) }
-    })
-    .sort((a, b) => a.slot - b.slot || a.index - b.index)
-    .forEach(({ item, slot }) => {
-      const layout = firstFreeLayout(occupiedSlots, slot, columnCount)
-      nextLayouts.set(item.id, layout)
-      occupiedSlots.add(folderGridSlot(layout, columnCount))
-    })
+  const otherLayouts: FolderGridLayoutMap = new Map()
+  const occupiedSlots = new Set<number>()
+  const unplacedOthers: Array<{ id: string; desiredSlot: number }> = []
 
-  return nextLayouts
-}
+  items.forEach((item, index) => {
+    if (item.id === activeId) return
+    const base = baseLayouts.get(item.id)
+    if (!base) {
+      unplacedOthers.push({ id: item.id, desiredSlot: index })
+      return
+    }
+    const normalized = normalizeFolderGridLayout(base, columns)
+    const slot = folderGridSlot(normalized, columns)
+    if (occupiedSlots.has(slot)) {
+      unplacedOthers.push({ id: item.id, desiredSlot: slot })
+      return
+    }
+    otherLayouts.set(item.id, normalized)
+    occupiedSlots.add(slot)
+  })
 
-export function resolveFolderGridOverlayLayout(
-  baseLayouts: FolderGridLayoutMap,
-  activeId: string,
-  targetLayout: FolderGridLayout,
-  columnCount: number,
-): FolderGridLayoutMap {
-  const nextLayouts = new Map(baseLayouts)
-  nextLayouts.set(activeId, normalizeFolderGridLayout(targetLayout, columnCount))
+  for (const { id, desiredSlot } of unplacedOthers) {
+    const layout = firstFreeLayout(occupiedSlots, desiredSlot, columns)
+    otherLayouts.set(id, layout)
+    occupiedSlots.add(folderGridSlot(layout, columns))
+  }
+
+  let occupantId: string | undefined
+  for (const [id, layout] of otherLayouts) {
+    if (folderGridLayoutEquals(layout, activeTarget)) {
+      occupantId = id
+      break
+    }
+  }
+
+  const nextLayouts: FolderGridLayoutMap = new Map([[activeId, activeTarget]])
+  for (const [id, layout] of otherLayouts) {
+    nextLayouts.set(id, layout)
+  }
+
+  const activeTargetSlot = folderGridSlot(activeTarget, columns)
+  occupiedSlots.add(activeTargetSlot)
+
+  if (occupantId) {
+    if (originLayout && !occupiedSlots.has(folderGridSlot(originLayout, columns))) {
+      nextLayouts.set(occupantId, originLayout)
+      occupiedSlots.add(folderGridSlot(originLayout, columns))
+    } else {
+      const displacedLayout = findNearestFreeLayout(occupiedSlots, activeTarget, columns)
+      nextLayouts.set(occupantId, displacedLayout)
+      occupiedSlots.add(folderGridSlot(displacedLayout, columns))
+    }
+  }
+
   return nextLayouts
 }
 

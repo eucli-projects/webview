@@ -1,50 +1,28 @@
 import { strict as assert } from 'node:assert'
 import { describe, it } from 'node:test'
 
-import { applyContainerItemDesktopExtraction, isContainerSoftClosedForExtractDrag, resolveContainerExtractDragMode, resolveContainerExtractNextDragMode } from '../src/collections/containerExtractDragState.ts'
-import { resolveContainerDropSurface } from '../src/collections/containerDropResolution.ts'
-import { isContainerDropTargetActive, resolveDesktopDragMode, resolveDesktopDropIntent } from '../src/collections/desktopDragState.ts'
+import { applyContainerItemDesktopExtraction } from '../src/collections/containerExtractDragState.ts'
 import { desktopEntryKey } from '../src/collections/folder-grid/desktopEntries.ts'
-import { projectExternalItemDrag } from '../src/collections/folder-grid/desktopDragProjection.ts'
+import { DEFAULT_CONTAINER_ICON_LAYOUT, DEFAULT_DESKTOP_ICON_LAYOUT, createFolderGridMetrics } from '../src/collections/folder-grid/iconLayout.ts'
+import { buildFolderGridLayoutMap, getFolderGridPixelRect } from '../src/collections/folder-grid/layout.ts'
+import {
+  CONTAINER_EXIT_HYSTERESIS_PX,
+  advanceUnifiedDragState,
+  applyHoverOpenTransition,
+  createInitialUnifiedDragState,
+  resolveUnifiedDragCommit,
+} from '../src/collections/folder-grid/unifiedDragState.ts'
 
-function containerEntry(id) {
-  return {
-    kind: 'container',
-    id,
-    name: id,
-    container: container(id),
-  }
-}
+const desktopMetrics = createFolderGridMetrics(DEFAULT_DESKTOP_ICON_LAYOUT)
+const containerMetrics = createFolderGridMetrics(DEFAULT_CONTAINER_ICON_LAYOUT)
 
-function itemEntry(id) {
-  return {
-    kind: 'item',
-    id,
-    name: id,
-    item: collectionItem(id),
-  }
-}
-
-function desktopItemEntry(id, layout) {
-  return {
-    ...itemEntry(id),
-    layout,
-  }
-}
-
-function desktopContainerEntry(id, layout) {
-  return {
-    ...containerEntry(id),
-    layout,
-  }
-}
-
-function container(id) {
+function container(id, layout) {
   return {
     id,
     name: id,
     groupId: 'default',
     pageOrder: 0,
+    layout,
     createdAt: '',
     updatedAt: '',
     createdAtMs: 1,
@@ -52,7 +30,7 @@ function container(id) {
   }
 }
 
-function collectionItem(id) {
+function collectionItem(id, extra = {}) {
   return {
     id,
     name: id,
@@ -63,6 +41,7 @@ function collectionItem(id) {
     updatedAt: '',
     createdAtMs: 1,
     updatedAtMs: 1,
+    ...extra,
   }
 }
 
@@ -72,109 +51,194 @@ function collectionsDoc() {
     dataVersion: 1,
     groups: [{ id: 'default', name: '默认' }],
     items: [
-      { ...collectionItem('inside'), containerId: 'container-a', containerLayout: { x: 0, y: 0 } },
-      { ...collectionItem('desktop'), layout: { x: 1, y: 0 } },
+      collectionItem('inside', { containerId: 'container-a', containerLayout: { x: 0, y: 0 } }),
+      collectionItem('desktop', { layout: { x: 1, y: 0 } }),
     ],
-    containers: [{ ...container('container-a'), layout: { x: 0, y: 0 } }],
+    containers: [container('container-a', { x: 0, y: 0 })],
     desktop: { iconLayout: { rowGap: 0, columnGap: 0, iconScale: 0.75 } },
     updatedAt: '',
   }
 }
 
-describe('desktop drag drop intent', () => {
-  it('resolves a container drop from an overlay hover target', () => {
-    const intent = resolveDesktopDropIntent({
-      dragMode: 'overlay',
-      hoverTarget: { entry: containerEntry('container-a'), layout: { x: 1, y: 2 } },
-    }, null, null)
+function makeDesktopSurface(entries, columnCount = 4) {
+  const items = entries.map(entry => ({ id: desktopEntryKey(entry.kind, entry.id), layout: entry.layout }))
+  const baseLayouts = buildFolderGridLayoutMap(items, columnCount)
+  const hoverEntries = new Map(entries.map(entry => [desktopEntryKey(entry.kind, entry.id), entry]))
+  return {
+    gridRect: { left: 0, top: 0, right: 800, bottom: 600 },
+    viewportRect: { left: 0, top: 0, right: 800, bottom: 600 },
+    columnCount,
+    metrics: desktopMetrics,
+    items,
+    baseLayouts,
+    hoverEntries,
+  }
+}
 
-    assert.deepEqual(intent, { kind: 'container', containerId: 'container-a' })
-  })
+function makeContainerSurface(containerId, itemsList, columnCount = 4) {
+  const items = itemsList.map(item => ({ id: item.id, layout: item.containerLayout }))
+  const baseLayouts = buildFolderGridLayoutMap(items, columnCount)
+  return {
+    containerId,
+    panelRect: { left: 100, top: 80, right: 700, bottom: 520 },
+    gridRect: { left: 140, top: 120, right: 660, bottom: 480 },
+    columnCount,
+    metrics: containerMetrics,
+    items,
+    baseLayouts,
+  }
+}
 
-  it('keeps an opened container as the active drop target while ctrl overlay is active', () => {
-    const currentDrag = {
-      item: collectionItem('item-a'),
-      mode: 'overlay',
-      dropIntent: { kind: 'container', containerId: 'container-a' },
+function cellCenter(surface, layout) {
+  const rect = getFolderGridPixelRect(layout, surface.metrics)
+  return {
+    clientX: surface.gridRect.left + rect.left + rect.width / 2,
+    clientY: surface.gridRect.top + rect.top + rect.height / 2,
+  }
+}
+
+describe('unified cross-surface drag semantics', () => {
+  it('resolves Ctrl overlay container quick-drop, item merge, and empty-desktop cancel', () => {
+    const folderA = container('container-a', { x: 0, y: 0 })
+    const itemA = collectionItem('item-a', { layout: { x: 1, y: 0 } })
+    const itemB = collectionItem('item-b', { layout: { x: 2, y: 0 } })
+    const desktop = makeDesktopSurface([
+      { kind: 'container', id: 'container-a', name: 'container-a', layout: { x: 0, y: 0 }, container: folderA },
+      { kind: 'item', id: 'item-a', name: 'item-a', layout: { x: 1, y: 0 }, item: itemA },
+      { kind: 'item', id: 'item-b', name: 'item-b', layout: { x: 2, y: 0 }, item: itemB },
+    ])
+    const source = {
+      surface: 'desktop',
+      entry: desktop.hoverEntries.get('item:item-a'),
+      entryKey: 'item:item-a',
+      originLayout: { x: 1, y: 0 },
     }
-    const intent = resolveDesktopDropIntent({ dragMode: 'overlay' }, currentDrag, container('container-a'))
+    const start = createInitialUnifiedDragState(source, { ratioX: 0.5, ratioY: 0.5 }, cellCenter(desktop, { x: 1, y: 0 }), true, desktop, null)
 
-    assert.deepEqual(intent, { kind: 'container', containerId: 'container-a' })
-    assert.equal(resolveDesktopDragMode({ dragMode: 'overlay' }, intent), 'overlay')
-    assert.equal(isContainerDropTargetActive(currentDrag, container('container-a')), true)
+    const hoverFolder = advanceUnifiedDragState(start, {
+      pointer: cellCenter(desktop, { x: 0, y: 0 }),
+      ctrlKey: true,
+      desktopSurface: desktop,
+      containerSurface: null,
+    })
+    assert.deepEqual(resolveUnifiedDragCommit(hoverFolder.state, desktop, null), {
+      kind: 'container-quick-drop',
+      itemId: 'item-a',
+      targetContainerId: 'container-a',
+    })
+
+    const hoverItem = advanceUnifiedDragState(start, {
+      pointer: cellCenter(desktop, { x: 2, y: 0 }),
+      ctrlKey: true,
+      desktopSurface: desktop,
+      containerSurface: null,
+    })
+    assert.deepEqual(resolveUnifiedDragCommit(hoverItem.state, desktop, null), {
+      kind: 'container-create-from-items',
+      sourceItemId: 'item-a',
+      targetItemId: 'item-b',
+      layout: { x: 2, y: 0 },
+    })
+
+    const hoverEmpty = advanceUnifiedDragState(start, {
+      pointer: cellCenter(desktop, { x: 3, y: 1 }),
+      ctrlKey: true,
+      desktopSurface: desktop,
+      containerSurface: null,
+    })
+    assert.deepEqual(resolveUnifiedDragCommit(hoverEmpty.state, desktop, null), {
+      kind: 'none',
+      closeHoverContainer: false,
+      restoreOriginContainerId: null,
+    })
   })
 
-  it('does not keep an opened container as a drop target during normal reflow drags', () => {
-    const currentDrag = {
-      item: collectionItem('item-a'),
-      mode: 'overlay',
-      dropIntent: { kind: 'container', containerId: 'container-a' },
+  it('commits inside a hover-opened container even if Ctrl is released, and closes on >20px exit', () => {
+    const folderA = container('container-a', { x: 1, y: 0 })
+    const itemA = collectionItem('item-a', { layout: { x: 0, y: 0 } })
+    const desktop = makeDesktopSurface([
+      { kind: 'item', id: 'item-a', name: 'item-a', layout: { x: 0, y: 0 }, item: itemA },
+      { kind: 'container', id: 'container-a', name: 'container-a', layout: { x: 1, y: 0 }, container: folderA },
+    ])
+    const containerSurface = makeContainerSurface('container-a', [])
+    const source = {
+      surface: 'desktop',
+      entry: desktop.hoverEntries.get('item:item-a'),
+      entryKey: 'item:item-a',
+      originLayout: { x: 0, y: 0 },
     }
-    const intent = resolveDesktopDropIntent({ dragMode: 'reflow' }, currentDrag, container('container-a'))
+    const start = createInitialUnifiedDragState(source, { ratioX: 0.5, ratioY: 0.5 }, cellCenter(containerSurface, { x: 0, y: 0 }), true, desktop, null)
+    const opened = applyHoverOpenTransition(start, 'container-a', cellCenter(containerSurface, { x: 0, y: 0 }), null, containerSurface)
 
-    assert.equal(intent, undefined)
-    assert.equal(resolveDesktopDragMode({ dragMode: 'reflow' }, intent), 'reflow')
+    const insideNoCtrl = advanceUnifiedDragState(opened, {
+      pointer: cellCenter(containerSurface, { x: 2, y: 0 }),
+      ctrlKey: false,
+      desktopSurface: desktop,
+      containerSurface,
+    })
+    assert.equal(insideNoCtrl.shouldCloseHoverContainer, false)
+    assert.deepEqual(resolveUnifiedDragCommit(insideNoCtrl.state, desktop, containerSurface), {
+      kind: 'container-place-items',
+      containerId: 'container-a',
+      movedItemId: 'item-a',
+      placements: [{ id: 'item-a', layout: { x: 2, y: 0 } }],
+    })
+
+    const backOutside = advanceUnifiedDragState(insideNoCtrl.state, {
+      pointer: { clientX: containerSurface.panelRect.left - (CONTAINER_EXIT_HYSTERESIS_PX + 2), clientY: 200 },
+      ctrlKey: false,
+      desktopSurface: desktop,
+      containerSurface,
+    })
+    assert.equal(backOutside.shouldCloseHoverContainer, true)
+    assert.equal(backOutside.state.activeSurface, 'desktop')
   })
 
-  it('does not keep a stale container intent for a different opened container', () => {
-    const currentDrag = {
-      item: collectionItem('item-a'),
-      mode: 'overlay',
-      dropIntent: { kind: 'container', containerId: 'container-a' },
+  it('extracts an item from a container after >20px hysteresis with nearest-free displacement on desktop', () => {
+    const folderA = container('container-a', { x: 0, y: 0 })
+    const desktopItem = collectionItem('desktop-a', { layout: { x: 1, y: 0 } })
+    const inside = collectionItem('inside', { containerId: 'container-a', containerLayout: { x: 0, y: 0 } })
+    const desktop = makeDesktopSurface([
+      { kind: 'container', id: 'container-a', name: 'container-a', layout: { x: 0, y: 0 }, container: folderA },
+      { kind: 'item', id: 'desktop-a', name: 'desktop-a', layout: { x: 1, y: 0 }, item: desktopItem },
+    ])
+    const containerSurface = makeContainerSurface('container-a', [inside])
+    const source = {
+      surface: 'container',
+      containerId: 'container-a',
+      item: inside,
+      originLayout: { x: 0, y: 0 },
     }
+    const start = createInitialUnifiedDragState(source, { ratioX: 0.5, ratioY: 0.5 }, cellCenter(containerSurface, { x: 0, y: 0 }), false, desktop, containerSurface)
 
-    assert.equal(resolveDesktopDropIntent({ dragMode: 'reflow' }, currentDrag, container('container-b')), undefined)
-    assert.equal(isContainerDropTargetActive(currentDrag, container('container-b')), false)
-  })
+    const crossed = advanceUnifiedDragState(start, {
+      pointer: { clientX: containerSurface.panelRect.left - (CONTAINER_EXIT_HYSTERESIS_PX + 5), clientY: 200 },
+      ctrlKey: false,
+      desktopSurface: desktop,
+      containerSurface,
+    })
+    assert.equal(crossed.state.activeSurface, 'desktop')
 
-  it('resolves a new-container drop from an overlay item hover target', () => {
-    const intent = resolveDesktopDropIntent({
-      dragMode: 'overlay',
-      hoverTarget: { entry: itemEntry('item-b'), layout: { x: 3, y: 4 } },
-    }, null, null)
-
-    assert.deepEqual(intent, { kind: 'new-container', targetItemId: 'item-b', layout: { x: 3, y: 4 } })
+    const extracted = advanceUnifiedDragState(crossed.state, {
+      pointer: cellCenter(desktop, { x: 1, y: 0 }),
+      ctrlKey: false,
+      desktopSurface: desktop,
+      containerSurface: null,
+    })
+    assert.equal(extracted.state.activeSurface, 'desktop')
+    assert.deepEqual(resolveUnifiedDragCommit(extracted.state, desktop, null), {
+      kind: 'desktop-extract-item',
+      sourceContainerId: 'container-a',
+      itemId: 'inside',
+      patches: [
+        { kind: 'item', id: 'inside', layout: { x: 1, y: 0 } },
+        { kind: 'item', id: 'desktop-a', layout: { x: 2, y: 0 } },
+      ],
+    })
   })
 })
 
-describe('container drop surface', () => {
-  it('uses the container icon as a direct drop surface before hover-open completes', () => {
-    assert.equal(resolveContainerDropSurface('container-a', null, false), 'icon')
-    assert.equal(resolveContainerDropSurface('container-a', container('container-b'), false), 'icon')
-  })
-
-  it('requires the opened container grid once the target container is active', () => {
-    assert.equal(resolveContainerDropSurface('container-a', container('container-a'), false), 'unavailable')
-    assert.equal(resolveContainerDropSurface('container-a', container('container-a'), true), 'grid')
-  })
-})
-
-describe('container extract drag state', () => {
-  it('switches to desktop mode only after leaving the container boundary', () => {
-    const boundary = { left: 10, right: 110, top: 20, bottom: 120 }
-
-    assert.equal(resolveContainerExtractDragMode({ clientX: 60, clientY: 60 }, boundary), 'container')
-    assert.equal(resolveContainerExtractDragMode({ clientX: 111, clientY: 60 }, boundary), 'desktop')
-    assert.equal(resolveContainerExtractDragMode({ clientX: 60, clientY: 19 }, boundary), 'desktop')
-    assert.equal(resolveContainerExtractDragMode({ clientX: 60, clientY: 60 }, null), 'container')
-  })
-
-  it('stays in desktop extraction mode after leaving the container boundary', () => {
-    const boundary = { left: 10, right: 110, top: 20, bottom: 120 }
-
-    assert.equal(resolveContainerExtractNextDragMode(undefined, { clientX: 111, clientY: 60 }, boundary), 'desktop')
-    assert.equal(resolveContainerExtractNextDragMode('desktop', { clientX: 60, clientY: 60 }, boundary), 'desktop')
-    assert.equal(resolveContainerExtractNextDragMode('container', { clientX: 60, clientY: 60 }, boundary), 'container')
-  })
-
-  it('soft closes only the active container during desktop extraction', () => {
-    const drag = { containerId: 'container-a', item: collectionItem('inside'), mode: 'desktop' }
-
-    assert.equal(isContainerSoftClosedForExtractDrag(drag, container('container-a')), true)
-    assert.equal(isContainerSoftClosedForExtractDrag(drag, container('container-b')), false)
-    assert.equal(isContainerSoftClosedForExtractDrag({ ...drag, mode: 'container' }, container('container-a')), false)
-  })
-
+describe('container extract workspace mutation', () => {
   it('applies desktop extraction without mutating unrelated container items', () => {
     const nextDoc = applyContainerItemDesktopExtraction(collectionsDoc(), 'container-a', 'inside', [
       { kind: 'item', id: 'inside', layout: { x: 2, y: 0 } },
@@ -199,62 +263,5 @@ describe('container extract drag state', () => {
     assert.throws(() => applyContainerItemDesktopExtraction(collectionsDoc(), 'container-a', 'desktop', [
       { kind: 'item', id: 'desktop', layout: { x: 2, y: 0 } },
     ]), /item is not in container/)
-  })
-})
-
-describe('container extract desktop projection', () => {
-  const metrics = {
-    cellHeight: 202,
-    cellWidth: 186,
-    iconSize: 86,
-    itemHeight: 164,
-    itemWidth: 148,
-    minHeight: 360,
-    padding: 28,
-    signature: 'test',
-    titleFontSize: 15,
-    titleLineHeight: 1.2,
-  }
-  const gridRect = { left: 0, right: 600, top: 0, bottom: 600 }
-  const baseEntries = [
-    desktopContainerEntry('container-a', { x: 0, y: 0 }),
-    desktopItemEntry('desktop-a', { x: 1, y: 0 }),
-  ]
-  const baseItems = baseEntries.map(entry => ({ id: desktopEntryKey(entry.kind, entry.id), layout: entry.layout }))
-  const baseLayouts = new Map(baseItems.map(item => [item.id, item.layout]))
-  const entryByKey = new Map(baseEntries.map(entry => [desktopEntryKey(entry.kind, entry.id), entry]))
-
-  it('uses reflow projection for a normal extracted desktop drag', () => {
-    const projection = projectExternalItemDrag({
-      item: collectionItem('inside'),
-      clientX: 214,
-      clientY: 28,
-      offsetX: 0,
-      offsetY: 0,
-      modifiers: { ctrlKey: false },
-    }, null, null, baseItems, baseLayouts, 4, gridRect, gridRect, entryByKey, entryByKey, metrics)
-
-    assert.ok(projection)
-    assert.equal(projection.event.dragMode, 'reflow')
-    assert.deepEqual(projection.layouts.get('item:inside'), { x: 1, y: 0 })
-    assert.deepEqual(projection.layouts.get('item:desktop-a'), { x: 2, y: 0 })
-    assert.equal(projection.dropIntent, undefined)
-  })
-
-  it('uses overlay projection and container intent for ctrl extracted drags', () => {
-    const projection = projectExternalItemDrag({
-      item: collectionItem('inside'),
-      clientX: 28,
-      clientY: 28,
-      offsetX: 0,
-      offsetY: 0,
-      modifiers: { ctrlKey: true },
-    }, null, null, baseItems, baseLayouts, 4, gridRect, gridRect, entryByKey, entryByKey, metrics)
-
-    assert.ok(projection)
-    assert.equal(projection.event.dragMode, 'overlay')
-    assert.deepEqual(projection.dropIntent, { kind: 'container', containerId: 'container-a' })
-    assert.deepEqual(projection.layouts.get('item:inside'), { x: 0, y: 0 })
-    assert.deepEqual(projection.layouts.get('container:container-a'), { x: 0, y: 0 })
   })
 })
