@@ -138,6 +138,13 @@ export function FolderGridCanvas(props: Props): React.ReactNode {
     desktopPlaceIntent &&
     desktopPlaceIntent.displacedEntryKey,
   )
+  const originGhostEntry = draggingDesktopKey && !isOriginSwappedAway
+    ? visibleEntryByKey.get(draggingDesktopKey) ?? null
+    : null
+  const originGhostLayout = draggingDesktopKey ? baseLayouts.get(draggingDesktopKey) ?? null : null
+  const originGhostRect = originGhostEntry && originGhostLayout
+    ? getFolderGridPixelRect(originGhostLayout, metrics)
+    : null
 
   const dropIndicatorRect = desktopPlaceIntent
     ? getFolderGridPixelRect(desktopPlaceIntent.targetLayout, metrics)
@@ -188,11 +195,44 @@ export function FolderGridCanvas(props: Props): React.ReactNode {
           />
         ) : null}
 
+        {originGhostEntry && originGhostRect ? (
+          <Box
+            aria-hidden="true"
+            data-drag-origin-ghost="true"
+            style={{
+              transform: `translate3d(${originGhostRect.left}px, ${originGhostRect.top}px, 0)`,
+            }}
+            sx={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              width: originGhostRect.width,
+              height: originGhostRect.height,
+              opacity: 0.22,
+              filter: 'grayscale(0.2)',
+              pointerEvents: 'none',
+              zIndex: 0,
+            }}
+          >
+            <DesktopGridIcon
+              assetUrl={props.assetUrl}
+              dragging={false}
+              entry={originGhostEntry}
+              metrics={metrics}
+              workspace={props.workspace}
+              onOpen={() => {}}
+              onContextMenu={() => {}}
+            />
+          </Box>
+        ) : null}
+
         {entries.map(entry => {
           const key = desktopEntryKey(entry.kind, entry.id)
           const baseLayout = baseLayouts.get(key)
           const isDraggedOrigin = draggingDesktopKey === key
-          const effectiveLayout = isDraggedOrigin ? baseLayout : (displayLayouts.get(key) || baseLayout)
+          const effectiveLayout = isDraggedOrigin
+            ? (desktopPlaceIntent?.targetLayout || baseLayout)
+            : (displayLayouts.get(key) || baseLayout)
           if (!effectiveLayout || !baseLayout) return null
           const rect = getFolderGridPixelRect(effectiveLayout, metrics)
           const isFolderAcceptTarget = entry.kind === 'container' && hoveredContainerId === entry.id
@@ -228,9 +268,9 @@ export function FolderGridCanvas(props: Props): React.ReactNode {
                 minHeight: 0,
                 boxSizing: 'border-box',
                 zIndex: isHighlightedTarget ? 2 : 1,
-                opacity: isDraggedOrigin ? (isOriginSwappedAway ? 0 : 0.22) : 1,
+                opacity: isDraggedOrigin ? 0 : 1,
                 pointerEvents: isDraggedOrigin ? 'none' : 'auto',
-                transition: isDraggedOrigin ? 'opacity 140ms ease' : TILE_TRANSITION,
+                transition: isDraggedOrigin ? 'none' : TILE_TRANSITION,
                 willChange: activeDrag ? 'transform' : 'auto',
               }}
             >

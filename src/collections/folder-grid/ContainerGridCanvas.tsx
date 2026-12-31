@@ -114,6 +114,13 @@ export function ContainerGridCanvas(props: Props): React.ReactNode {
     draggingOriginItemId &&
     (activeDrag?.extractedFromContainerId === containerId || containerPlaceIntent?.displacedItemId),
   )
+  const originGhostItem = draggingOriginItemId && !isOriginSwappedAway
+    ? itemById.get(draggingOriginItemId) ?? null
+    : null
+  const originGhostLayout = draggingOriginItemId ? baseLayouts.get(draggingOriginItemId) ?? null : null
+  const originGhostRect = originGhostItem && originGhostLayout
+    ? getFolderGridPixelRect(originGhostLayout, metrics)
+    : null
 
   const dropIndicatorRect = containerPlaceIntent
     ? getFolderGridPixelRect(containerPlaceIntent.targetLayout, metrics)
@@ -161,10 +168,43 @@ export function ContainerGridCanvas(props: Props): React.ReactNode {
         />
       ) : null}
 
+      {originGhostItem && originGhostRect ? (
+        <Box
+          aria-hidden="true"
+          data-drag-origin-ghost="true"
+          style={{
+            transform: `translate3d(${originGhostRect.left}px, ${originGhostRect.top}px, 0)`,
+          }}
+          sx={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            width: originGhostRect.width,
+            height: originGhostRect.height,
+            opacity: 0.22,
+            filter: 'grayscale(0.2)',
+            pointerEvents: 'none',
+            zIndex: 0,
+          }}
+        >
+          <CollectionItemIconTile
+            assetUrl={props.assetUrl}
+            dragging={false}
+            item={originGhostItem}
+            metrics={metrics}
+            variant="container"
+            onContextMenu={() => {}}
+            onOpen={() => {}}
+          />
+        </Box>
+      ) : null}
+
       {items.map(item => {
         const baseLayout = baseLayouts.get(item.id)
         const isDraggedOrigin = draggingOriginItemId === item.id
-        const effectiveLayout = isDraggedOrigin ? baseLayout : (displayLayouts.get(item.id) || baseLayout)
+        const effectiveLayout = isDraggedOrigin
+          ? (containerPlaceIntent?.targetLayout || baseLayout)
+          : (displayLayouts.get(item.id) || baseLayout)
         if (!effectiveLayout || !baseLayout) return null
         const rect = getFolderGridPixelRect(effectiveLayout, metrics)
         const resolvedItem = itemById.get(item.id) || item
@@ -194,9 +234,9 @@ export function ContainerGridCanvas(props: Props): React.ReactNode {
               width: rect.width,
               height: rect.height,
               zIndex: 1,
-              opacity: isDraggedOrigin ? (isOriginSwappedAway ? 0 : 0.22) : 1,
+              opacity: isDraggedOrigin ? 0 : 1,
               pointerEvents: isDraggedOrigin ? 'none' : 'auto',
-              transition: isDraggedOrigin ? 'opacity 140ms ease' : TILE_TRANSITION,
+              transition: isDraggedOrigin ? 'none' : TILE_TRANSITION,
               willChange: activeDrag ? 'transform' : 'auto',
             }}
           >

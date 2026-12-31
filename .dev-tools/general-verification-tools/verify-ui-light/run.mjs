@@ -491,9 +491,10 @@ async function runVerification(options) {
     // 自由网格拖拽 1：将「示例站点」从 (0,0) 拖到空位 (2,1)，断言「次要站点」纹丝不动仍在 (1,0)
     const primaryInitial = await waitForTileCoords(connection, '示例站点', 0, 0)
     const secondaryInitial = await waitForTileCoords(connection, '次要站点', 1, 0)
+    const cellStepX = secondaryInitial.centerX - primaryInitial.centerX
     const emptyTargetPoint = {
-      x: primaryInitial.centerX + primaryInitial.width * 2,
-      y: primaryInitial.centerY + primaryInitial.height,
+      x: primaryInitial.centerX + cellStepX * 2,
+      y: primaryInitial.centerY + primaryInitial.height + 16,
     }
     const moveDrag = await dispatchPointerDrag(
       connection,
@@ -504,6 +505,9 @@ async function runVerification(options) {
       throw new Error('桌面拖拽过程中未挂载顶层浮动预览卡片（data-drag-portal-card）')
     }
     const primaryMoved = await waitForTileCoords(connection, '示例站点', 2, 1)
+    if (Math.abs(primaryMoved.centerX - emptyTargetPoint.x) > 4) {
+      throw new Error(`松手后图标未零延迟落位到目标列（存在飞入残影）：expectedX=${emptyTargetPoint.x}, actualX=${primaryMoved.centerX}`)
+    }
     const secondaryAfterMove = await waitForTileCoords(connection, '次要站点', 1, 0)
 
     // 自由网格拖拽 2：将「示例站点」从 (2,1) 拖到「次要站点」(1,0)，断言干净 1 对 1 互换
