@@ -12,6 +12,11 @@ export function getFolderGridColumnCount(containerWidth: number, metrics: Folder
   return Math.max(1, Math.floor((usableWidth + metrics.cellWidth - metrics.itemWidth) / metrics.cellWidth))
 }
 
+export function getFolderGridTrackWidth(columnCount: number, metrics: FolderGridMetrics = DEFAULT_FOLDER_GRID_METRICS): number {
+  const columns = Math.max(1, Math.floor(columnCount))
+  return metrics.padding * 2 + columns * metrics.itemWidth + Math.max(0, columns - 1) * metrics.columnGap
+}
+
 export function normalizeFolderGridLayout(layout: Partial<FolderGridLayout> | null | undefined, columnCount: number): FolderGridLayout {
   const columns = Math.max(1, Math.floor(columnCount))
   const rawX = Number(layout?.x ?? 0)

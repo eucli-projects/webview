@@ -222,7 +222,7 @@ export function ContainerOverlay(props: Props): React.ReactNode {
           transform: props.softClosed ? 'scale(0.95)' : 'scale(1)',
           transition: 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
-        viewportSx={{ px: { xs: 2.5, sm: 7, lg: 10 }, py: { xs: 3, sm: 6 } }}
+        viewportSx={{ px: { xs: 2, sm: 3.5, lg: 4.5 }, py: { xs: 3, sm: 5 } }}
       >
         {items.length || props.dropTargetActive || props.softClosed ? (
           <ContainerGridCanvas

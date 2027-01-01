@@ -9,6 +9,7 @@ import {
   buildFolderGridLayoutMap,
   getFolderGridCanvasHeight,
   getFolderGridPixelRect,
+  getFolderGridTrackWidth,
   type FolderGridLayoutMap,
   type FolderGridLayoutSource,
 } from './layout'
@@ -43,6 +44,7 @@ const TILE_TRANSITION = 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity
 
 export function ContainerGridCanvas(props: Props): React.ReactNode {
   const { activeDrag, containerId, items, onSurfaceReady, panelNodeRef } = props
+  const [measureNode, setMeasureNode] = React.useState<HTMLDivElement | null>(null)
   const [gridNode, setGridNode] = React.useState<HTMLDivElement | null>(null)
 
   const layoutItems = React.useMemo<FolderGridLayoutSource[]>(
@@ -51,7 +53,8 @@ export function ContainerGridCanvas(props: Props): React.ReactNode {
   )
   const itemById = React.useMemo(() => new Map(items.map(item => [item.id, item])), [items])
   const metrics = React.useMemo(() => createFolderGridMetrics(DEFAULT_CONTAINER_ICON_LAYOUT), [])
-  const columnCount = useGridColumnCount(gridNode, metrics)
+  const columnCount = useGridColumnCount(measureNode, metrics)
+  const trackWidth = React.useMemo(() => getFolderGridTrackWidth(columnCount, metrics), [columnCount, metrics])
   const baseLayouts = React.useMemo(() => buildFolderGridLayoutMap(layoutItems, columnCount), [columnCount, layoutItems])
 
   const liveRef = React.useRef({
@@ -129,17 +132,27 @@ export function ContainerGridCanvas(props: Props): React.ReactNode {
 
   return (
     <Box
-      ref={setGridNode}
-      data-container-grid-canvas={containerId}
+      ref={setMeasureNode}
       sx={{
-        position: 'relative',
+        width: '100%',
         minHeight: Math.max(canvasHeight, 230),
-        outline: props.dropTargetActive ? '2px solid rgba(37, 99, 235, 0.38)' : '0 solid transparent',
+        outline: props.dropTargetActive ? '2px solid rgba(37, 99, 235, 0.32)' : '0 solid transparent',
         outlineOffset: 10,
-        borderRadius: 8,
+        borderRadius: '28px',
         transition: 'outline-color .18s ease, outline-width .18s ease',
       }}
     >
+      <Box
+        ref={setGridNode}
+        data-container-grid-canvas={containerId}
+        sx={{
+          position: 'relative',
+          width: trackWidth,
+          maxWidth: '100%',
+          mx: 'auto',
+          minHeight: Math.max(canvasHeight, 230),
+        }}
+      >
       {dropIndicatorRect ? (
         <Box
           aria-hidden="true"
@@ -153,17 +166,16 @@ export function ContainerGridCanvas(props: Props): React.ReactNode {
             left: 0,
             width: dropIndicatorRect.width,
             height: dropIndicatorRect.height,
-            borderRadius: 5,
+            borderRadius: '20px',
             pointerEvents: 'none',
             zIndex: 0,
             bgcolor: containerPlaceIntent?.displacedItemId
-              ? 'rgba(37, 99, 235, 0.1)'
-              : 'rgba(37, 99, 235, 0.12)',
-            border: containerPlaceIntent?.displacedItemId
-              ? '2px solid rgba(37, 99, 235, 0.6)'
-              : '2px dashed rgba(37, 99, 235, 0.68)',
-            boxShadow: '0 0 24px rgba(37, 99, 235, 0.18)',
-            transition: 'transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, border-color 140ms ease',
+              ? 'rgba(37, 99, 235, 0.08)'
+              : 'rgba(37, 99, 235, 0.09)',
+            boxShadow: containerPlaceIntent?.displacedItemId
+              ? 'inset 0 0 0 1.5px rgba(37, 99, 235, 0.34)'
+              : 'inset 0 0 0 2px rgba(37, 99, 235, 0.34)',
+            transition: 'transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, box-shadow 140ms ease',
           }}
         />
       ) : null}
@@ -260,6 +272,7 @@ export function ContainerGridCanvas(props: Props): React.ReactNode {
           </Box>
         )
       })}
+      </Box>
     </Box>
   )
 }

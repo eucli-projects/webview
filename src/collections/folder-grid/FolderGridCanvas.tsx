@@ -13,6 +13,7 @@ import {
   buildFolderGridLayoutMap,
   getFolderGridCanvasHeight,
   getFolderGridPixelRect,
+  getFolderGridTrackWidth,
   type FolderGridLayoutMap,
   type FolderGridLayoutSource,
 } from './layout'
@@ -49,6 +50,7 @@ const TILE_TRANSITION = 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity
 
 export function FolderGridCanvas(props: Props): React.ReactNode {
   const { activeDrag, allEntries, entries, iconLayout, onSurfaceReady } = props
+  const [measureNode, setMeasureNode] = React.useState<HTMLDivElement | null>(null)
   const [gridNode, setGridNode] = React.useState<HTMLDivElement | null>(null)
 
   const layoutItems = React.useMemo<FolderGridLayoutSource[]>(
@@ -60,7 +62,8 @@ export function FolderGridCanvas(props: Props): React.ReactNode {
     [entries],
   )
   const metrics = React.useMemo(() => createFolderGridMetrics(iconLayout), [iconLayout])
-  const columnCount = useGridColumnCount(gridNode, metrics)
+  const columnCount = useGridColumnCount(measureNode, metrics)
+  const trackWidth = React.useMemo(() => getFolderGridTrackWidth(columnCount, metrics), [columnCount, metrics])
   const baseLayouts = React.useMemo(() => buildFolderGridLayoutMap(layoutItems, columnCount), [columnCount, layoutItems])
 
   const liveRef = React.useRef({
@@ -159,14 +162,18 @@ export function FolderGridCanvas(props: Props): React.ReactNode {
       viewportSx={{ px: { xs: 1, sm: 1.5 }, pb: { xs: 1.5, sm: 2 }, pt: 1 }}
       onContextMenu={openDesktopContextMenu}
     >
-      <Box
-        ref={setGridNode}
-        data-desktop-grid-canvas="true"
-        sx={{
-          position: 'relative',
-          minHeight: canvasHeight,
-        }}
-      >
+      <Box ref={setMeasureNode} sx={{ width: '100%' }}>
+        <Box
+          ref={setGridNode}
+          data-desktop-grid-canvas="true"
+          sx={{
+            position: 'relative',
+            width: trackWidth,
+            maxWidth: '100%',
+            mx: 'auto',
+            minHeight: canvasHeight,
+          }}
+        >
         {dropIndicatorRect ? (
           <Box
             aria-hidden="true"
@@ -180,17 +187,17 @@ export function FolderGridCanvas(props: Props): React.ReactNode {
               left: 0,
               width: dropIndicatorRect.width,
               height: dropIndicatorRect.height,
-              borderRadius: 4.5,
+              borderRadius: '16px',
               pointerEvents: 'none',
               zIndex: 0,
               bgcolor: desktopPlaceIntent?.displacedEntryKey
-                ? 'rgba(59, 130, 246, 0.14)'
-                : 'rgba(59, 130, 246, 0.16)',
-              border: desktopPlaceIntent?.displacedEntryKey
-                ? '2px solid rgba(96, 165, 250, 0.78)'
-                : '2px dashed rgba(96, 165, 250, 0.85)',
-              boxShadow: '0 0 28px rgba(59, 130, 246, 0.28), inset 0 0 18px rgba(255, 255, 255, 0.14)',
-              transition: 'transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, border-color 140ms ease',
+                ? 'rgba(255, 255, 255, 0.16)'
+                : 'rgba(59, 130, 246, 0.14)',
+              boxShadow: desktopPlaceIntent?.displacedEntryKey
+                ? 'inset 0 0 0 1.5px rgba(255, 255, 255, 0.42), 0 8px 20px rgba(15, 23, 42, 0.16)'
+                : 'inset 0 0 0 2px rgba(147, 197, 253, 0.62)',
+              backdropFilter: 'blur(6px)',
+              transition: 'transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, box-shadow 140ms ease',
             }}
           />
         ) : null}
@@ -278,18 +285,19 @@ export function FolderGridCanvas(props: Props): React.ReactNode {
                 sx={{
                   width: '100%',
                   height: '100%',
-                  borderRadius: 4.5,
-                  transform: isHighlightedTarget ? 'scale(1.06)' : 'scale(1)',
+                  borderRadius: '16px',
+                  transform: isHighlightedTarget ? 'scale(1.04)' : 'scale(1)',
                   boxShadow: isFolderAcceptTarget
-                    ? '0 0 0 3px rgba(59, 130, 246, 0.9), 0 18px 38px rgba(37, 99, 235, 0.36)'
+                    ? 'inset 0 0 0 2px rgba(96, 165, 250, 0.92), 0 16px 34px rgba(37, 99, 235, 0.26)'
                     : isMergeTarget
-                      ? '0 0 0 3px rgba(16, 185, 129, 0.9), 0 18px 38px rgba(16, 185, 129, 0.32)'
+                      ? 'inset 0 0 0 2px rgba(147, 197, 253, 0.92), 0 14px 30px rgba(37, 99, 235, 0.24)'
                       : 'none',
                   bgcolor: isFolderAcceptTarget
-                    ? 'rgba(59, 130, 246, 0.14)'
+                    ? 'rgba(59, 130, 246, 0.20)'
                     : isMergeTarget
-                      ? 'rgba(16, 185, 129, 0.14)'
+                      ? 'rgba(59, 130, 246, 0.22)'
                       : 'transparent',
+                  backdropFilter: isHighlightedTarget ? 'blur(8px)' : undefined,
                   transition: 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 160ms ease, background-color 160ms ease',
                 }}
               >
@@ -308,6 +316,7 @@ export function FolderGridCanvas(props: Props): React.ReactNode {
             </Box>
           )
         })}
+        </Box>
       </Box>
     </ScrollArea>
   )

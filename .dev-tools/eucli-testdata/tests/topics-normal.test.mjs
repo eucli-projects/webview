@@ -45,17 +45,17 @@ test('showcase：多分组、容器、Web 收藏、桌面网格与合法 PNG 资
   assert.deepEqual(result.topics, ['base', 'collections-showcase'])
   assert.deepEqual(result.counts['collections-showcase'], {
     groups: 2,
-    containers: 1,
-    items: 4,
+    containers: 3,
+    items: 18,
     wallpapers: 2,
-    icons: 1,
+    icons: 3,
   })
 
   const doc = readCollections(outDir)
   assert.equal(validateCollectionsDoc(doc, result.contract), true)
   assert.equal(doc.workspace.groups.length, 3)
-  assert.equal(doc.workspace.containers.length, 1)
-  assert.equal(doc.workspace.items.length, 4)
+  assert.equal(doc.workspace.containers.length, 3)
+  assert.equal(doc.workspace.items.length, 18)
 
   const groupsById = new Map(doc.workspace.groups.map((group) => [group.id, group]))
   for (const id of ['group-b001-work', 'group-b001-study']) {
@@ -65,7 +65,7 @@ test('showcase：多分组、容器、Web 收藏、桌面网格与合法 PNG 资
   assert.equal(groupsById.get(DEFAULT_GROUP_ID).name, '默认')
 
   const itemIds = new Set(doc.workspace.items.map((item) => item.id))
-  assert.equal(itemIds.size, 4)
+  assert.equal(itemIds.size, 18)
   const portal = doc.workspace.items.find((item) => item.id === 'item-b001-portal')
   assert.ok(portal)
   assert.equal(portal.containerId, 'container-b001-links')
@@ -80,8 +80,12 @@ test('showcase：多分组、容器、Web 收藏、桌面网格与合法 PNG 资
     assert.match(item.target.url, /^https:\/\//u)
     assert.ok(item.createdAtMs > 0)
     if (item.layout) {
-      assert.ok(item.layout.x >= 0 && item.layout.x <= 2000)
-      assert.ok(item.layout.y >= 0 && item.layout.y <= 2000)
+      assert.ok(item.layout.x >= 0 && item.layout.x <= 10)
+      assert.ok(item.layout.y >= 0 && item.layout.y <= 10)
+    }
+    if (item.containerLayout) {
+      assert.ok(item.containerLayout.x >= 0 && item.containerLayout.x <= 10)
+      assert.ok(item.containerLayout.y >= 0 && item.containerLayout.y <= 10)
     }
   }
 
@@ -108,8 +112,8 @@ test('showcase：append 批次隔离、uiState 保持且壁纸按内容哈希复
   const after = readCollections(outDir)
 
   assert.equal(after.workspace.groups.length, 5)
-  assert.equal(after.workspace.items.length, 8)
-  assert.equal(after.workspace.containers.length, 2)
+  assert.equal(after.workspace.items.length, 36)
+  assert.equal(after.workspace.containers.length, 6)
   assert.ok(after.workspace.items.some((item) => item.id === 'item-b002-docs'))
   assert.ok(after.workspace.items.some((item) => item.id === 'item-b001-docs'))
   assert.equal(after.uiState.groupId, before.uiState.groupId)
@@ -132,15 +136,15 @@ test('bulk-bookmarks：scale 线性放缩、计数准确且逐字节确定', (t)
 
   assert.deepEqual(one.counts['bulk-bookmarks'], { groups: 2, items: 12 })
   assert.deepEqual(two.counts['bulk-bookmarks'], { groups: 4, items: 24 })
-  assert.equal(one.counts['collections-showcase'].items, 4)
-  assert.equal(two.counts['collections-showcase'].items, 4)
+  assert.equal(one.counts['collections-showcase'].items, 18)
+  assert.equal(two.counts['collections-showcase'].items, 18)
 
   const docOne = readCollections(outOne)
   const docTwo = readCollections(outTwo)
   assert.equal(docOne.workspace.groups.length, 5)
   assert.equal(docTwo.workspace.groups.length, 7)
-  assert.equal(docOne.workspace.items.length, 16)
-  assert.equal(docTwo.workspace.items.length, 28)
+  assert.equal(docOne.workspace.items.length, 30)
+  assert.equal(docTwo.workspace.items.length, 42)
   assert.ok(docTwo.workspace.groups.some((group) => group.id === 'group-b001-bulk-004'))
   assert.ok(docTwo.workspace.items.some((item) => item.id === 'item-b001-bulk-004-06'))
   assert.equal(validateCollectionsDoc(docOne, one.contract), true)

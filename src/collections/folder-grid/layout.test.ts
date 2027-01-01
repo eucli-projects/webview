@@ -12,6 +12,7 @@ import {
   getFolderGridColumnCount,
   getFolderGridLayoutFromPixel,
   getFolderGridPixelRect,
+  getFolderGridTrackWidth,
   resolveFolderGridDragLayout,
   type FolderGridLayoutSource,
 } from './layout'
@@ -126,5 +127,16 @@ describe('free-grid layout engine', () => {
     expect(getFolderGridLayoutFromPixel(containerRect.left, containerRect.top, columns, containerMetrics)).toEqual(target)
     // Regression guard: omitting metrics (using 0.75x default) would give a wrong cell!
     expect(getFolderGridLayoutFromPixel(containerRect.left, containerRect.top, columns, desktopMetrics)).not.toEqual(target)
+  })
+
+  it('computes exact grid track width so horizontal centering leaves less than half a cell per side', () => {
+    const containerMetrics = createFolderGridMetrics(DEFAULT_CONTAINER_ICON_LAYOUT)
+    for (const width of [640, 960, 1253, 1318, 1406, 1478]) {
+      const columns = getFolderGridColumnCount(width, containerMetrics)
+      const trackWidth = getFolderGridTrackWidth(columns, containerMetrics)
+      expect(trackWidth).toBeLessThanOrEqual(width)
+      expect(width - trackWidth).toBeLessThan(containerMetrics.cellWidth)
+      expect((width - trackWidth) / 2).toBeLessThan(containerMetrics.cellWidth / 2)
+    }
   })
 })

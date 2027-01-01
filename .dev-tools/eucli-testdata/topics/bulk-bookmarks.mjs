@@ -55,8 +55,8 @@ export const bulkBookmarksTopic = {
           createdAtMs: context.baseTimeMs,
           updatedAtMs: context.baseTimeMs,
           layout: {
-            x: context.rng.intRange(0, 1200),
-            y: context.rng.intRange(0, 800),
+            x: (itemIndex - 1) % 6,
+            y: Math.floor((itemIndex - 1) / 6),
           },
         })
       }
