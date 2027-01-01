@@ -1,12 +1,13 @@
 import { strict as assert } from 'node:assert'
 import { describe, it } from 'node:test'
 
-import { createFolderGridMetrics } from '../src/collections/folder-grid/iconLayout.ts'
+import { DEFAULT_CONTAINER_ICON_LAYOUT, createFolderGridMetrics } from '../src/collections/folder-grid/iconLayout.ts'
 import {
   buildFolderGridLayoutMap,
   diffFolderGridLayouts,
   getFolderGridColumnCount,
   getFolderGridLayoutFromPixel,
+  getFolderGridPixelRect,
   resolveFolderGridDragLayout,
 } from '../src/collections/folder-grid/layout.ts'
 
@@ -38,10 +39,14 @@ describe('folder grid layout', () => {
     assert.ok(getFolderGridColumnCount(canvasWidthForColumns(4, compactMetrics), spaciousMetrics) < 4)
   })
 
-  it('uses the configured row gap when converting vertical pixels', () => {
+  it('uses the configured row gap and container metrics when converting pixels', () => {
     const metrics = createFolderGridMetrics({ rowGap: 64, columnGap: 38, iconScale: 1 })
     const layout = getFolderGridLayoutFromPixel(metrics.padding, metrics.padding + metrics.cellHeight * 4, 4, metrics)
     assert.equal(layout.y, 4)
+
+    const containerMetrics = createFolderGridMetrics(DEFAULT_CONTAINER_ICON_LAYOUT)
+    const containerRect = getFolderGridPixelRect({ x: 2, y: 1 }, containerMetrics)
+    assert.deepEqual(getFolderGridLayoutFromPixel(containerRect.left, containerRect.top, 4, containerMetrics), { x: 2, y: 1 })
   })
 
   it('converts horizontal pixels into grid columns', () => {
@@ -59,14 +64,26 @@ describe('folder grid layout', () => {
     assert.deepEqual(layouts.get('new'), { x: 0, y: 0 })
   })
 
-  it('pushes icons forward when dragging into an occupied grid slot', () => {
+  it('performs 1-to-1 single-slot swap without shifting uninvolved neighbors', () => {
     const items = [item('a', 0, 0), item('b', 1, 0), item('c', 2, 0)]
     const columns = getFolderGridColumnCount(canvasWidthForColumns(4))
     const base = buildFolderGridLayoutMap(items, columns)
     const next = resolveFolderGridDragLayout(items, base, 'a', { x: 1, y: 0 }, columns)
     assert.deepEqual(next.get('a'), { x: 1, y: 0 })
-    assert.deepEqual(next.get('b'), { x: 2, y: 0 })
-    assert.deepEqual(next.get('c'), { x: 3, y: 0 })
-    assert.deepEqual(diffFolderGridLayouts(base, next).map(patch => patch.id), ['a', 'b', 'c'])
+    assert.deepEqual(next.get('b'), { x: 0, y: 0 })
+    assert.deepEqual(next.get('c'), { x: 2, y: 0 })
+    assert.deepEqual(diffFolderGridLayouts(base, next).map(patch => patch.id), ['a', 'b'])
+  })
+
+  it('displaces only the occupied cell to the nearest free slot for external drops', () => {
+    const items = [item('a', 0, 0), item('b', 1, 0), item('c', 2, 0)]
+    const columns = getFolderGridColumnCount(canvasWidthForColumns(4))
+    const base = buildFolderGridLayoutMap(items, columns)
+    const next = resolveFolderGridDragLayout([...items, item('ext')], base, 'ext', { x: 1, y: 0 }, columns)
+    assert.deepEqual(next.get('ext'), { x: 1, y: 0 })
+    assert.deepEqual(next.get('b'), { x: 1, y: 1 })
+    assert.deepEqual(next.get('a'), { x: 0, y: 0 })
+    assert.deepEqual(next.get('c'), { x: 2, y: 0 })
+    assert.deepEqual(diffFolderGridLayouts(base, next).map(patch => patch.id), ['ext', 'b'])
   })
 })

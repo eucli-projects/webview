@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
@@ -8,6 +9,17 @@ import { createDevCollectionsBridge } from './scripts/lib/dev-collections-bridge
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const DEV_ENDPOINT_PATH = '/__webview_dev_endpoint'
 const DEV_COLLECTIONS_PATH = '/__webview_dev_collections'
+const DEV_ASSETS_PREFIX = '/__webview_dev_assets/'
+const DEV_ASSET_PATH_PATTERN = /^(icons|wallpapers)\/([0-9a-f]{40})\.(png|jpg|jpeg|webp|gif|ico|svg)$/u
+const ASSET_MIME_TYPES: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  ico: 'image/x-icon',
+  svg: 'image/svg+xml',
+}
 
 // 开发期只读桥接：仅在 dev-web-harness 注入环境变量时生效，
 // `apply: 'serve'` 保证它绝不进入 `vite build` 正式产物。
@@ -38,6 +50,31 @@ function devHarnessPlugin() {
         }
         if (pathname === DEV_COLLECTIONS_PATH) {
           void collectionsBridge(req, res)
+          return
+        }
+        if (pathname.startsWith(DEV_ASSETS_PREFIX)) {
+          if (req.method !== 'GET') {
+            res.statusCode = 405
+            res.end('Method Not Allowed')
+            return
+          }
+          const relativeId = pathname.slice(DEV_ASSETS_PREFIX.length)
+          const match = DEV_ASSET_PATH_PATTERN.exec(relativeId)
+          if (!match) {
+            res.statusCode = 404
+            res.end('Not Found')
+            return
+          }
+          const assetFile = path.join(dataDir, 'assets', match[1], `${match[2]}.${match[3]}`)
+          if (!fs.existsSync(assetFile) || !fs.statSync(assetFile).isFile()) {
+            res.statusCode = 404
+            res.end('Not Found')
+            return
+          }
+          res.statusCode = 200
+          res.setHeader('Content-Type', ASSET_MIME_TYPES[match[3]] || 'application/octet-stream')
+          res.setHeader('Cache-Control', 'public, max-age=3600')
+          res.end(fs.readFileSync(assetFile))
           return
         }
         next()

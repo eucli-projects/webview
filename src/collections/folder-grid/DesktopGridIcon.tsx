@@ -71,7 +71,7 @@ export function DesktopGridIcon(props: Props): React.ReactNode {
           justifyContent: 'flex-start',
           alignItems: 'center',
           gap: 0.9,
-          borderRadius: 4,
+          borderRadius: '16px',
           color: 'inherit',
           textAlign: 'center',
           '&:hover .desktop-grid-icon-surface': {

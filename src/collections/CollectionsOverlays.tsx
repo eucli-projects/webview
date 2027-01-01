@@ -1,8 +1,9 @@
+import type * as React from 'react'
 import type { BrowserDownloadSettings } from '../browserDownloads'
 import type { WebviewSettings } from '../webviewSettings'
 import { CollectionContextMenu } from './CollectionContextMenu'
 import { ConfirmDialog } from './ConfirmDialog'
-import { ContainerOverlay, type ContainerItemDragEvent } from './ContainerOverlay'
+import { ContainerOverlay } from './ContainerOverlay'
 import { ContainerDialog } from './DesktopDialogs'
 import { GroupDialog } from './GroupDialog'
 import { identityDisplayName, type IdentityEditor } from './identities'
@@ -10,12 +11,9 @@ import { IdentityCreateDialog } from './IdentityCreateDialog'
 import { IdentityDetailDialog } from './IdentityDetailDialog'
 import { ItemDialog } from './ItemDialog'
 import { SettingsDialog } from './SettingsDialog'
-import type { ContainerExtractDragState } from './containerExtractDragState'
-import type { DesktopDragState } from './desktopDragState'
-import { isContainerDropTargetActive } from './desktopDragState'
-import type { ContainerGridApi, ContainerGridPlacement } from './folder-grid/ContainerGridCanvas'
+import type { ContainerGridSurfaceHandle } from './folder-grid/ContainerGridCanvas'
 import { normalizeDesktopIconLayout } from './folder-grid/iconLayout'
-import type { FolderGridDragEndResult } from './folder-grid/useMuuriFolderGrid'
+import type { UnifiedDragSource, UnifiedDragState } from './folder-grid/unifiedDragState'
 import type {
   BlankContextMenuState,
   CollectionContainer,
@@ -40,20 +38,17 @@ import type {
 import { EMPTY_GROUP_FORM } from './utils'
 
 export type CollectionsOverlaysProps = {
+  activeDrag: UnifiedDragState | null
   assetUrl?(assetId: string): string
   busy: boolean
   confirm: ConfirmState
-  containerDropView: CollectionContainer | null
   containerEditorOpen: boolean
-  containerExtractDrag: ContainerExtractDragState
   containerForm: ContainerFormState
   containerSoftClosed: boolean
   containerView: CollectionContainer | null
   contextMenu: ContextMenuState
-  desktopDrag: DesktopDragState
   doc: WorkspaceView
   downloadSettings: BrowserDownloadSettings | null
-  dropContainerHiddenItemId?: string
   editing: CollectionItem | null
   editingContainer: CollectionContainer | null
   form: CollectionItemFormState
@@ -71,6 +66,9 @@ export type CollectionsOverlaysProps = {
   visibleIconLayout: DesktopIconLayout
   webIconDiscoveryProgress: WebIconDiscoveryProgress
   webviewSettings: WebviewSettings
+  consumeSuppressedClick(key: string): boolean
+  isClickSuppressed(): boolean
+  onBeginContainerItemDrag(source: Extract<UnifiedDragSource, { surface: 'container' }>, event: React.PointerEvent<HTMLElement>): void
   onChangeContainerForm(form: ContainerFormState): void
   onChangeGroupForm(form: GroupFormState): void
   onChangeIdentityName(name: string): void
@@ -80,7 +78,6 @@ export type CollectionsOverlaysProps = {
   onClearWallpaper(): void
   onCloseConfirm(): void
   onCloseContainerDialog(): void
-  onCloseContainerDropView(): void
   onCloseContainerView(): void
   onCloseContextMenu(): void
   onCloseGroupDialog(): void
@@ -88,11 +85,7 @@ export type CollectionsOverlaysProps = {
   onCloseItemDialog(): void
   onCloseSettings(): void
   onCloseSpaceEditor(): void
-  onContainerGridReady(containerId: string, instanceId: string, api: ContainerGridApi | null): void
-  onContainerItemDragCancel(event: ContainerItemDragEvent): void
-  onContainerItemDragEnd(event: ContainerItemDragEvent, patches: ContainerGridPlacement[]): FolderGridDragEndResult | void
-  onContainerItemDragMove(event: ContainerItemDragEvent): void
-  onContainerItemDragStart(event: ContainerItemDragEvent): void
+  onContainerSurfaceReady(containerId: string, handle: ContainerGridSurfaceHandle | null): void
   onCopyItemToGroup(item: CollectionItem, targetGroupId: string): void
   onCreateContainer(): void
   onCreateGroup(): void
@@ -114,7 +107,6 @@ export type CollectionsOverlaysProps = {
   onPickDownloadDir(): void
   onPickIconImage(): void
   onPickWallpaper(): void
-  onPlaceContainerItems(containerId: string, placements: ContainerGridPlacement[]): void
   onPreviewIconLayout(layout: DesktopIconLayout): void
   onRemoveContainer(container: CollectionContainer): void
   onRemoveFromContainer(item: CollectionItem): void
@@ -141,20 +133,17 @@ export type CollectionsOverlaysProps = {
 
 export function CollectionsOverlays(props: CollectionsOverlaysProps) {
   const {
+    activeDrag,
     assetUrl,
     busy,
     confirm,
-    containerDropView,
     containerEditorOpen,
-    containerExtractDrag,
     containerForm,
     containerSoftClosed,
     containerView,
     contextMenu,
-    desktopDrag,
     doc,
     downloadSettings,
-    dropContainerHiddenItemId,
     editing,
     editingContainer,
     form,
@@ -173,6 +162,13 @@ export function CollectionsOverlays(props: CollectionsOverlaysProps) {
     webIconDiscoveryProgress,
     webviewSettings,
   } = props
+
+  const containerDropTargetActive = Boolean(
+    activeDrag &&
+    containerView &&
+    activeDrag.activeSurface === 'container' &&
+    activeDrag.activeContainerId === containerView.id,
+  )
 
   return (
     <>
@@ -293,48 +289,24 @@ export function CollectionsOverlays(props: CollectionsOverlaysProps) {
       />
 
       <ContainerOverlay
+        activeDrag={activeDrag}
         assetUrl={assetUrl}
-        closeDisabled={Boolean(containerExtractDrag)}
+        closeDisabled={Boolean(activeDrag)}
+        consumeSuppressedClick={props.consumeSuppressedClick}
         container={containerView}
-        dropTargetActive={isContainerDropTargetActive(desktopDrag, containerView)}
+        dropTargetActive={containerDropTargetActive}
         doc={doc}
+        isClickSuppressed={props.isClickSuppressed}
+        onBeginItemDrag={props.onBeginContainerItemDrag}
         onClose={props.onCloseContainerView}
         onDismissContextMenu={props.onCloseContextMenu}
-        onGridReady={props.onContainerGridReady}
-        onItemDragCancel={props.onContainerItemDragCancel}
-        onItemDragEnd={props.onContainerItemDragEnd}
-        onItemDragMove={props.onContainerItemDragMove}
-        onItemDragStart={props.onContainerItemDragStart}
-        onLayoutCommit={patches => containerView ? props.onPlaceContainerItems(containerView.id, patches) : undefined}
+        onSurfaceReady={props.onContainerSurfaceReady}
         onBlankContextMenu={props.onOpenContainerBlankContextMenu}
         onContextMenu={(item, x, y) => props.onOpenContainerItemContextMenu(containerView, item, x, y)}
         onOpenItem={props.onOpenItem}
         onRemoveItem={props.onRemoveFromContainer}
         onRename={props.onRenameContainer}
         softClosed={containerSoftClosed}
-      />
-
-      <ContainerOverlay
-        assetUrl={assetUrl}
-        closeDisabled={Boolean(containerExtractDrag)}
-        container={containerDropView}
-        dropTargetActive={isContainerDropTargetActive(desktopDrag, containerDropView)}
-        doc={doc}
-        hiddenItemId={dropContainerHiddenItemId}
-        onClose={props.onCloseContainerDropView}
-        onDismissContextMenu={props.onCloseContextMenu}
-        onGridReady={props.onContainerGridReady}
-        onItemDragCancel={undefined}
-        onItemDragEnd={undefined}
-        onItemDragMove={undefined}
-        onItemDragStart={undefined}
-        onLayoutCommit={patches => containerDropView ? props.onPlaceContainerItems(containerDropView.id, patches) : undefined}
-        onBlankContextMenu={props.onOpenContainerBlankContextMenu}
-        onContextMenu={(item, x, y) => props.onOpenContainerItemContextMenu(containerDropView, item, x, y)}
-        onOpenItem={props.onOpenItem}
-        onRemoveItem={props.onRemoveFromContainer}
-        onRename={props.onRenameContainer}
-        softClosed={false}
       />
 
       <ConfirmDialog

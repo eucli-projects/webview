@@ -180,6 +180,7 @@ class CollectionsDirectClient implements DirectClient {
   }
 
   assetUrl = (assetId: string): string => {
+    if (isDevBrowserRuntime()) return `/__webview_dev_assets/${assetId}`
     if (!this.dataDir) throw new Error('数据目录尚未就绪')
     return dataDirAssetUrl(this.dataDir, assetId)
   }

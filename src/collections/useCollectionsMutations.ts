@@ -50,7 +50,6 @@ export type CollectionsMutationsArgs = {
   containerForm: ContainerFormState
   editingContainer: CollectionContainer | null
   containerView: CollectionContainer | null
-  containerDropViewRef: React.MutableRefObject<CollectionContainer | null>
   identityDialog: { source: CollectionItem } | null
   identityName: string
   setBusy: React.Dispatch<React.SetStateAction<boolean>>
@@ -63,7 +62,6 @@ export type CollectionsMutationsArgs = {
   setContainerEditorOpen: React.Dispatch<React.SetStateAction<boolean>>
   setEditingContainer: React.Dispatch<React.SetStateAction<CollectionContainer | null>>
   setContainerView: React.Dispatch<React.SetStateAction<CollectionContainer | null>>
-  setContainerDropViewState: (next: CollectionContainer | null) => void
   setIconLayoutDraft: React.Dispatch<React.SetStateAction<DesktopIconLayout | null>>
   setIdentityDialog: React.Dispatch<React.SetStateAction<{ source: CollectionItem } | null>>
   setIdentityName: React.Dispatch<React.SetStateAction<string>>
@@ -87,7 +85,6 @@ export function useCollectionsMutations(args: CollectionsMutationsArgs) {
     containerForm,
     editingContainer,
     containerView,
-    containerDropViewRef,
     identityDialog,
     identityName,
     setBusy,
@@ -100,7 +97,6 @@ export function useCollectionsMutations(args: CollectionsMutationsArgs) {
     setContainerEditorOpen,
     setEditingContainer,
     setContainerView,
-    setContainerDropViewState,
     setIconLayoutDraft,
     setIdentityDialog,
     setIdentityName,
@@ -302,7 +298,6 @@ export function useCollectionsMutations(args: CollectionsMutationsArgs) {
       setDoc(nextDoc)
       const movedItem = nextDoc.items.find(item => item.id === sourceItemId)
       const nextContainer = movedItem?.containerId ? nextDoc.containers.find(container => container.id === movedItem.containerId) : null
-      setContainerDropViewState(null)
       if (nextContainer) setContainerView(nextContainer)
     } catch (e) { showToast(errorMessage(e, '自动创建收纳夹失败'), 'error') }
     finally { setBusy(false) }
@@ -366,7 +361,6 @@ export function useCollectionsMutations(args: CollectionsMutationsArgs) {
       showToast(errorMessage(e, '移出到桌面失败'), 'error')
       return
     }
-    setContainerDropViewState(null)
     setContainerView(null)
     setDoc(optimisticDoc)
     try {
@@ -455,7 +449,6 @@ export function useCollectionsMutations(args: CollectionsMutationsArgs) {
       } })
       setDoc(nextDoc)
       setContainerView(current => current?.id === container.id ? nextDoc.containers.find(item => item.id === container.id) || null : current)
-      setContainerDropViewState(containerDropViewRef.current?.id === container.id ? nextDoc.containers.find(item => item.id === container.id) || null : containerDropViewRef.current)
     } catch (e) {
       const message = errorMessage(e, '重命名收纳夹失败')
       showToast(message, 'error')

@@ -23,8 +23,8 @@ import {
 // 更新流程（禁止放宽）：清理一处历史调用后，只能把基线调小；不允许为了让新代码
 // 通过而调大基线。新代码请用渲染期派生计算、key 重置、事件回调、useSyncExternalStore
 // 或受控底层调度封装替代。
-const USE_EFFECT_BASELINE = 41
-const IMPERATIVE_TIMER_BASELINE = 4
+const USE_EFFECT_BASELINE = 38
+const IMPERATIVE_TIMER_BASELINE = 2
 
 const IMPERATIVE_TIMER_NAMES = new Set([
   'setTimeout',

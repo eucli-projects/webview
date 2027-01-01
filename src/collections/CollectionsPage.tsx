@@ -25,13 +25,11 @@ import {
 } from './collectionsClient'
 import { isTauriRuntime } from '../tauriRuntime'
 import { importedIconCandidateId, upsertIconCandidate } from './iconAppearanceModel'
-import type { ContainerExtractDragState } from './containerExtractDragState'
-import { extractedItemIdForContainerView, isContainerSoftClosedForExtractDrag } from './containerExtractDragState'
-import type { DesktopDragState } from './desktopDragState'
 import { createDesktopWallpaperPreset } from './desktopWallpaperPresets'
-import type { ContainerGridApi } from './folder-grid/ContainerGridCanvas'
-import { FolderGridCanvas, type DesktopGridApi } from './folder-grid/FolderGridCanvas'
+import { DragPortalCard } from './folder-grid/DragPortalCard'
+import { FolderGridCanvas } from './folder-grid/FolderGridCanvas'
 import { buildDesktopGridEntries, filterDesktopGridEntries } from './folder-grid/desktopEntries'
+import { createFolderGridMetrics } from './folder-grid/iconLayout'
 import { resolveGroupSelection } from './groupSelection'
 import { containerItemCreationTarget, desktopItemCreationTarget, type ItemCreationTarget } from './itemCreationTarget'
 import { useCollectionShortcutNavigation } from './useCollectionShortcutNavigation'
@@ -74,7 +72,7 @@ import {
   itemTemplate,
 } from './utils'
 
-const CONTAINER_HOVER_OPEN_MS = 520
+const CONTAINER_HOVER_OPEN_MS = 400
 
 export type CollectionsPageHandle = { handleHostCommand(command: string): void }
 
@@ -103,7 +101,6 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
   const [containerForm, setContainerForm] = React.useState<ContainerFormState>(EMPTY_CONTAINER_FORM)
   const [editingContainer, setEditingContainer] = React.useState<CollectionContainer | null>(null)
   const [containerView, setContainerView] = React.useState<CollectionContainer | null>(null)
-  const [containerDropView, setContainerDropView] = React.useState<CollectionContainer | null>(null)
   const [iconLayoutDraft, setIconLayoutDraft] = React.useState<DesktopIconLayout | null>(null)
   const [confirm, setConfirm] = React.useState<ConfirmState>(null)
   const [identityDialog, setIdentityDialog] = React.useState<{ source: CollectionItem } | null>(null)
@@ -113,13 +110,6 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
   const [contextMenu, setContextMenu] = React.useState<ContextMenuState>(null)
   const [pendingHostCommand, setPendingHostCommand] = React.useState<{ id: string; seq: number } | null>(null)
   const hostCommandSeqRef = React.useRef(0)
-  const [desktopDrag, setDesktopDrag] = React.useState<DesktopDragState>(null)
-  const [containerExtractDrag, setContainerExtractDrag] = React.useState<ContainerExtractDragState>(null)
-  const desktopDragRef = React.useRef<DesktopDragState>(null)
-  const containerGridApiByIdRef = React.useRef<Map<string, Map<string, ContainerGridApi>>>(new Map())
-  const desktopGridApiRef = React.useRef<DesktopGridApi | null>(null)
-  const containerExtractDragRef = React.useRef<ContainerExtractDragState>(null)
-  const containerDropViewRef = React.useRef<CollectionContainer | null>(null)
   const hoverOpenTimerRef = React.useRef<number | null>(null)
   const hoverOpenTargetIdRef = React.useRef<string | null>(null)
 
@@ -172,11 +162,6 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
     } finally { setBusy(false) }
   }, [cancelWebIconDiscovery, client, refreshStatus])
 
-  function setContainerDropViewState(next: CollectionContainer | null) {
-    containerDropViewRef.current = next
-    setContainerDropView(next)
-  }
-
   function selectGroup(nextGroupId: string) {
     const resolvedGroupId = resolveGroupSelection(doc, nextGroupId)
     setGroupId(resolvedGroupId)
@@ -199,7 +184,6 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
     containerForm,
     editingContainer,
     containerView,
-    containerDropViewRef,
     identityDialog,
     identityName,
     setBusy,
@@ -212,7 +196,6 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
     setContainerEditorOpen,
     setEditingContainer,
     setContainerView,
-    setContainerDropViewState,
     setIconLayoutDraft,
     setIdentityDialog,
     setIdentityName,
@@ -233,6 +216,41 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
     setBusy,
     setForm,
     showToast,
+  })
+
+  function clearHoverOpenTimer() {
+    if (hoverOpenTimerRef.current == null) return
+    window.clearTimeout(hoverOpenTimerRef.current)
+    hoverOpenTimerRef.current = null
+    hoverOpenTargetIdRef.current = null
+  }
+
+  function scheduleHoverOpen(containerId: string, onTrigger: () => void) {
+    if (hoverOpenTargetIdRef.current === containerId) return
+    clearHoverOpenTimer()
+    hoverOpenTargetIdRef.current = containerId
+    hoverOpenTimerRef.current = window.setTimeout(() => {
+      hoverOpenTimerRef.current = null
+      hoverOpenTargetIdRef.current = null
+      onTrigger()
+    }, CONTAINER_HOVER_OPEN_MS)
+  }
+
+  const visibleIconLayout = iconLayoutDraft || doc.desktop.iconLayout
+  const desktopMetrics = React.useMemo(() => createFolderGridMetrics(visibleIconLayout), [visibleIconLayout])
+
+  const drag = useCollectionsDrag({
+    doc,
+    containerView,
+    desktopMetrics,
+    setContainerView,
+    clearHoverOpenTimer,
+    scheduleHoverOpen,
+    createContainerFromItems: mutations.createContainerFromItems,
+    saveDesktopLayouts: mutations.saveDesktopLayouts,
+    saveItemContainer: mutations.saveItemContainer,
+    placeContainerItems: mutations.placeContainerItems,
+    extractContainerItemToDesktop: mutations.extractContainerItemToDesktop,
   })
 
   React.useEffect(() => {
@@ -300,7 +318,7 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
   React.useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
       if (event.defaultPrevented || phase !== 'ready' || busy || !client) return
-      if (editing || settingsOpen || groupEditorOpen || containerEditorOpen || identityDialog || spaceEditor || confirm || containerView || containerDropView || desktopDrag || containerExtractDrag) return
+      if (editing || settingsOpen || groupEditorOpen || containerEditorOpen || identityDialog || spaceEditor || confirm || containerView || drag.activeDrag) return
       if (isInteractiveTarget(event.target)) return
       const text = event.clipboardData?.getData('text/plain') || ''
       if (!text.trim()) return
@@ -309,7 +327,7 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
-  }, [busy, client, confirm, containerDropView, containerEditorOpen, containerExtractDrag, containerView, desktopDrag, doc, editing, groupEditorOpen, groupId, identityDialog, spaceEditor, phase, settingsOpen])
+  }, [busy, client, confirm, containerEditorOpen, containerView, doc, drag.activeDrag, editing, groupEditorOpen, groupId, identityDialog, spaceEditor, phase, settingsOpen])
   React.useEffect(() => {
     const close = () => setContextMenu(null)
     window.addEventListener('resize', close)
@@ -332,7 +350,7 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
   }, [pendingHostCommand, phase, client, doc])
 
   useCollectionShortcutNavigation({
-    enabled: phase === 'ready',
+    enabled: phase === 'ready' && !drag.activeDrag,
     workspace: doc,
     groupId,
     onSelectGroup: selectGroup,
@@ -396,7 +414,7 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
 
   function openDesktopEntry(entry: DesktopGridEntry) {
     if (entry.kind === 'item' && entry.item) void mutations.openItem(entry.item)
-    if (entry.kind === 'container' && entry.container) { setContainerDropViewState(null); setContainerView(entry.container); setContextMenu(null) }
+    if (entry.kind === 'container' && entry.container) { setContainerView(entry.container); setContextMenu(null) }
   }
 
   function closeContextMenu() {
@@ -417,46 +435,6 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
     if (menu.kind === 'container-blank') openAddInContainer(menu.container)
     else openAdd()
   }
-
-  function clearHoverOpenTimer() {
-    if (hoverOpenTimerRef.current == null) return
-    window.clearTimeout(hoverOpenTimerRef.current)
-    hoverOpenTimerRef.current = null
-    hoverOpenTargetIdRef.current = null
-  }
-
-  function scheduleHoverOpen(containerId: string, onTrigger: () => void) {
-    if (hoverOpenTargetIdRef.current === containerId) return
-    clearHoverOpenTimer()
-    hoverOpenTargetIdRef.current = containerId
-    hoverOpenTimerRef.current = window.setTimeout(() => {
-      hoverOpenTimerRef.current = null
-      hoverOpenTargetIdRef.current = null
-      onTrigger()
-    }, CONTAINER_HOVER_OPEN_MS)
-  }
-
-  const drag = useCollectionsDrag({
-    doc,
-    containerView,
-    desktopDragRef,
-    containerExtractDragRef,
-    containerDropViewRef,
-    containerGridApiByIdRef,
-    desktopGridApiRef,
-    setDesktopDrag,
-    setContainerExtractDrag,
-    setContainerView,
-    setContainerDropViewState,
-    clearHoverOpenTimer,
-    scheduleHoverOpen,
-    createContainerFromItems: mutations.createContainerFromItems,
-    saveDesktopLayouts: mutations.saveDesktopLayouts,
-    saveItemContainer: mutations.saveItemContainer,
-    placeContainerItems: mutations.placeContainerItems,
-    extractContainerItemToDesktop: mutations.extractContainerItemToDesktop,
-    showToast,
-  })
 
   function openGroupEditor(group?: CollectionGroup) {
     setGroupForm(group ? { id: group.id, name: group.name } : EMPTY_GROUP_FORM); setGroupEditorOpen(true)
@@ -504,14 +482,17 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
 
   const allDesktopEntries = React.useMemo(() => buildDesktopGridEntries(doc, groupId), [doc, groupId])
   const filteredEntries = React.useMemo(() => filterDesktopGridEntries(doc, allDesktopEntries, groupId, search), [allDesktopEntries, doc, groupId, search])
-  const visibleIconLayout = iconLayoutDraft || doc.desktop.iconLayout
-  const externalDesktopDragPreview = containerExtractDrag?.mode === 'desktop' ? containerExtractDrag.desktopDrag : null
-  const containerSoftClosed = isContainerSoftClosedForExtractDrag(containerExtractDrag, containerView)
-  const dropContainerHiddenItemId = extractedItemIdForContainerView(containerExtractDrag, containerDropView)
+  const containerSoftClosed = Boolean(
+    drag.activeDrag &&
+    containerView &&
+    drag.activeDrag.extractedFromContainerId === containerView.id &&
+    drag.activeDrag.activeSurface === 'desktop',
+  )
   const selectedGroup = doc.groups.find(group => group.id === groupId)
 
   return (
     <Box
+      ref={drag.setSurfaceRootNode}
       component="main"
       onClick={closeContextMenu}
       sx={{
@@ -553,45 +534,48 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
         />
 
         <FolderGridCanvas
+          activeDrag={drag.activeDrag}
           category={URL_CATEGORY}
           workspace={doc}
           allEntries={allDesktopEntries}
           assetUrl={client?.assetUrl}
+          consumeSuppressedClick={drag.consumeSuppressedClick}
           iconLayout={visibleIconLayout}
           entries={filteredEntries}
-          externalDragPreview={externalDesktopDragPreview}
-          externalDragState={desktopDrag}
-          openContainer={drag.activeDropContainer()}
           phase={phase}
           search={search}
           onAdd={openAdd}
+          onBeginEntryDrag={drag.beginDesktopEntryDrag}
           onOpen={openDesktopEntry}
           onContextMenu={setContextMenu}
-          onLayoutCommit={patches => void mutations.saveDesktopLayouts(patches)}
-          onDragCancel={drag.handleDesktopDragCancel}
-          onDragEnd={drag.handleDesktopDragEnd}
-          onDragMove={drag.handleDesktopDragMove}
-          onDragStart={drag.handleDesktopDragStart}
-          onReady={drag.handleDesktopGridReady}
+          onSurfaceReady={drag.handleDesktopSurfaceReady}
         />
 
-        <DesktopDragHint containerExtractDrag={containerExtractDrag} drag={desktopDrag} />
+        <DesktopDragHint drag={drag.activeDrag} />
+
+        <DragPortalCard
+          activeDrag={drag.activeDrag}
+          assetUrl={client?.assetUrl}
+          containerMetrics={drag.containerMetrics}
+          desktopMetrics={desktopMetrics}
+          portalElRef={drag.portalElRef}
+          portalPosRef={drag.portalPosRef}
+          workspace={doc}
+        />
 
         <CollectionsOverlays
+          activeDrag={drag.activeDrag}
           assetUrl={client?.assetUrl}
           busy={busy}
           confirm={confirm}
-          containerDropView={containerDropView}
+          consumeSuppressedClick={drag.consumeSuppressedClick}
           containerEditorOpen={containerEditorOpen}
-          containerExtractDrag={containerExtractDrag}
           containerForm={containerForm}
           containerSoftClosed={containerSoftClosed}
           containerView={containerView}
           contextMenu={contextMenu}
-          desktopDrag={desktopDrag}
           doc={doc}
           downloadSettings={downloadSettings}
-          dropContainerHiddenItemId={dropContainerHiddenItemId}
           editing={editing}
           editingContainer={editingContainer}
           form={form}
@@ -600,6 +584,7 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
           identities={identities}
           identityDialog={identityDialog}
           identityName={identityName}
+          isClickSuppressed={drag.isClickSuppressed}
           itemSpace={itemSpace}
           phase={phase}
           selectedGroup={selectedGroup}
@@ -609,6 +594,7 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
           visibleIconLayout={visibleIconLayout}
           webIconDiscoveryProgress={webIconDiscovery.progress}
           webviewSettings={webviewSettings}
+          onBeginContainerItemDrag={drag.beginContainerItemDrag}
           onChangeContainerForm={setContainerForm}
           onChangeGroupForm={setGroupForm}
           onChangeIdentityName={setIdentityName}
@@ -618,7 +604,6 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
           onClearWallpaper={() => void mutations.saveDesktopWallpaper(null)}
           onCloseConfirm={() => setConfirm(null)}
           onCloseContainerDialog={() => { setContainerEditorOpen(false); setEditingContainer(null) }}
-          onCloseContainerDropView={() => setContainerDropViewState(null)}
           onCloseContainerView={() => setContainerView(null)}
           onCloseContextMenu={closeContextMenu}
           onCloseGroupDialog={() => setGroupEditorOpen(false)}
@@ -626,11 +611,7 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
           onCloseItemDialog={closeItemDialog}
           onCloseSettings={() => setSettingsOpen(false)}
           onCloseSpaceEditor={() => setSpaceEditor(null)}
-          onContainerGridReady={drag.handleContainerGridReady}
-          onContainerItemDragCancel={drag.handleContainerItemDragCancel}
-          onContainerItemDragEnd={drag.handleContainerItemDragEnd}
-          onContainerItemDragMove={drag.handleContainerItemDragMove}
-          onContainerItemDragStart={drag.handleContainerItemDragStart}
+          onContainerSurfaceReady={drag.handleContainerSurfaceReady}
           onCopyItemToGroup={(item, targetGroupId) => void mutations.copyItemToGroup(item, targetGroupId)}
           onCreateContainer={openAddContainer}
           onCreateGroup={() => openGroupEditor()}
@@ -652,7 +633,6 @@ export const CollectionsPage = React.forwardRef<CollectionsPageHandle, object>(f
           onPickDownloadDir={() => void mutations.pickDownloadDir()}
           onPickIconImage={() => void pickFormIconImage()}
           onPickWallpaper={() => void pickWallpaperImage()}
-          onPlaceContainerItems={(containerId, patches) => void mutations.placeContainerItems(containerId, null, patches)}
           onPreviewIconLayout={setIconLayoutDraft}
           onRemoveContainer={container => void mutations.removeContainer(container)}
           onRemoveFromContainer={item => void mutations.saveItemContainer([item.id], '')}

@@ -19,8 +19,9 @@ node .dev-tools/general-verification-tools/verify-ui-light/run.mjs [--backend-ex
 2. 直接经本机 WebSocket 向 `webview-backend.exe` 发送 `reference.health`，断言鉴权通过且数据目录一致；
 3. 无头 Chromium/Edge 以 1280×800 经原生 CDP 打开页面，安装 `error` / `unhandledrejection` 监听；
 4. `MainTopbar` 就绪，收藏页面进入 `ready`，无加载失败提示；
-5. 创建分组 `烟测分组-01`，添加网址收藏 `示例站点`（`https://example.com`），断言桌面网格渲染；
-6. 刷新页面后两组数据仍在，证明隔离目录持久化生效；
-7. `console error` 与未捕获异常均为 0，保存 `ui-light-verified.png`（> 1KB）与 `verify-ui-light.report.json`。
+5. 创建分组 `烟测分组-01`，添加网址收藏 `示例站点`（`https://example.com`）与 `次要站点`（`https://example.org`），断言桌面网格渲染；
+6. 真机 CDP 指针拖拽验收：将 `示例站点` 拖到空位 `(2,1)` 断言浮动预览卡出现且 `次要站点` 保持 `(1,0)` 不被牵连，再拖到 `次要站点` 位置断言干净 1 对 1 互换；
+7. 刷新页面后两组数据与互换后的自由网格坐标仍在，证明隔离目录持久化生效；
+8. `console error` 与未捕获异常均为 0，保存 `ui-light-verified.png`（> 1KB）与 `verify-ui-light.report.json`。
 
 结束后硬核验：全部被跟踪端口已关闭、哨兵用户主目录零写入、源码工作区零变更。所有等待均为条件轮询，不使用盲目休眠。

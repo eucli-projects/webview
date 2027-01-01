@@ -9,6 +9,7 @@ import path from 'node:path'
 import { clearUnusedSite, createLoginSpace, listLoginSpaces, removeLoginSpace, resolveLoginSpace, saveLoginSpace } from './dev-login-spaces.mjs'
 
 const STORE_FILE_NAME = 'dev-collections-workspace.json'
+const SEED_COLLECTIONS_FILE_NAME = 'collections.json'
 const MAX_REQUEST_BYTES = 4 * 1024 * 1024
 const SCHEMA_VERSION = 1
 const DATA_VERSION = 2
@@ -162,10 +163,21 @@ function createInitialDoc() {
 
 function createWorkspaceStore(dataDir) {
   const storePath = path.join(dataDir, STORE_FILE_NAME)
+  const seedPath = path.join(dataDir, SEED_COLLECTIONS_FILE_NAME)
   let doc = load()
 
   function load() {
     if (!fs.existsSync(storePath)) {
+      if (fs.existsSync(seedPath)) {
+        const seedText = fs.readFileSync(seedPath, 'utf8')
+        try {
+          const seeded = normalizeLoadedDoc(JSON.parse(seedText))
+          persist(seeded)
+          return seeded
+        } catch (error) {
+          fail(`开发收藏初始数据不可用（${seedPath}）：${error.message}`)
+        }
+      }
       const initial = createInitialDoc()
       persist(initial)
       return initial

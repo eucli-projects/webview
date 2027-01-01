@@ -73,7 +73,7 @@ export function CollectionItemIconTile(props: Props): React.ReactNode {
           justifyContent: 'flex-start',
           alignItems: 'center',
           gap: isDesktop ? 0.9 : 1,
-          borderRadius: isDesktop ? 4 : 5,
+          borderRadius: isDesktop ? '16px' : '20px',
           color: 'inherit',
           textAlign: 'center',
           '&:hover .desktop-grid-icon-surface': {

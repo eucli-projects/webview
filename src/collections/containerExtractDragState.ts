@@ -1,57 +1,12 @@
 import type { DesktopGridLayoutPatch } from './folder-grid/desktopEntries'
-import type { DesktopGridDragModifiers } from './shared/desktop-grid/core/dragTypes'
-import type { CollectionContainer, CollectionItem, Workspace, WorkspaceView } from './types'
+import type { CollectionItem, Workspace, WorkspaceView } from './types'
 
-export type ContainerExtractDragMode = 'container' | 'desktop'
-
-export type ContainerExtractDragState = {
-  containerId: string
-  desktopDrag?: ContainerExtractDesktopDrag
-  item: CollectionItem
-  mode: ContainerExtractDragMode
-} | null
-
-export type ContainerExtractDesktopDrag = {
-  item: CollectionItem
-  clientX: number
-  clientY: number
-  offsetX: number
-  offsetY: number
-  modifiers: DesktopGridDragModifiers
-}
-
-type PointLike = {
-  clientX: number
-  clientY: number
-}
-
-type RectLike = {
-  left: number
-  right: number
-  top: number
-  bottom: number
-}
-
-export function resolveContainerExtractDragMode(point: PointLike, boundary: RectLike | null): ContainerExtractDragMode {
-  if (!boundary) return 'container'
-  return point.clientX < boundary.left || point.clientX > boundary.right || point.clientY < boundary.top || point.clientY > boundary.bottom ? 'desktop' : 'container'
-}
-
-export function resolveContainerExtractNextDragMode(currentMode: ContainerExtractDragMode | undefined, point: PointLike, boundary: RectLike | null): ContainerExtractDragMode {
-  if (currentMode === 'desktop') return 'desktop'
-  return resolveContainerExtractDragMode(point, boundary)
-}
-
-export function isContainerSoftClosedForExtractDrag(drag: ContainerExtractDragState, container: CollectionContainer | null): boolean {
-  return Boolean(drag && container && drag.containerId === container.id && drag.mode === 'desktop')
-}
-
-export function extractedItemIdForContainerView(drag: ContainerExtractDragState, container: CollectionContainer | null): string | undefined {
-  if (!drag || !container || drag.containerId !== container.id) return undefined
-  return drag.item.id
-}
-
-export function applyContainerItemDesktopExtraction(workspace: Workspace, containerId: string, itemId: string, patches: DesktopGridLayoutPatch[]): Workspace {
+export function applyContainerItemDesktopExtraction(
+  workspace: Workspace,
+  containerId: string,
+  itemId: string,
+  patches: DesktopGridLayoutPatch[],
+): Workspace {
   const desktopPatchByKey = buildDesktopPatchMap(patches)
   const movedPatch = desktopPatchByKey.get(`item:${itemId}`)
   if (!movedPatch) throw new Error(`desktop extraction layout missing for item: ${itemId}`)
@@ -87,7 +42,12 @@ export function applyContainerItemDesktopExtraction(workspace: Workspace, contai
   return nextWorkspace
 }
 
-export function applyContainerItemDesktopExtractionView(workspace: WorkspaceView, containerId: string, itemId: string, patches: DesktopGridLayoutPatch[]): WorkspaceView {
+export function applyContainerItemDesktopExtractionView(
+  workspace: WorkspaceView,
+  containerId: string,
+  itemId: string,
+  patches: DesktopGridLayoutPatch[],
+): WorkspaceView {
   return {
     ...workspace,
     ...applyContainerItemDesktopExtraction(workspace, containerId, itemId, patches),

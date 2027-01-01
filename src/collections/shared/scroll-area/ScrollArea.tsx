@@ -76,12 +76,23 @@ export const ScrollArea = React.forwardRef<HTMLDivElement, ScrollAreaProps>(func
     if (!viewport) return undefined
     updateMetrics()
 
+    let observedChild: Element | null = viewport.firstElementChild
     const resizeObserver = new ResizeObserver(updateMetrics)
     resizeObserver.observe(viewport)
-    if (viewport.firstElementChild) resizeObserver.observe(viewport.firstElementChild)
+    if (observedChild) resizeObserver.observe(observedChild)
 
-    const mutationObserver = new MutationObserver(updateMetrics)
-    mutationObserver.observe(viewport, { attributes: true, childList: true, subtree: true })
+    const syncObservedChild = () => {
+      const nextChild = viewport.firstElementChild
+      if (nextChild !== observedChild) {
+        if (observedChild) resizeObserver.unobserve(observedChild)
+        observedChild = nextChild
+        if (observedChild) resizeObserver.observe(observedChild)
+      }
+      updateMetrics()
+    }
+
+    const mutationObserver = new MutationObserver(syncObservedChild)
+    mutationObserver.observe(viewport, { childList: true })
     window.addEventListener('resize', updateMetrics)
 
     return () => {
@@ -89,7 +100,7 @@ export const ScrollArea = React.forwardRef<HTMLDivElement, ScrollAreaProps>(func
       mutationObserver.disconnect()
       window.removeEventListener('resize', updateMetrics)
     }
-  }, [children, updateMetrics])
+  }, [updateMetrics])
 
   const handlePointerEnter = () => {
     pointerInsideRef.current = true
